@@ -38,7 +38,9 @@ class DiscoveryClient {
 
                         val hostIp = packet.address.hostAddress
 
-                        onHostFound(hostIp)
+                        if (hostIp != null) {
+                            onHostFound(hostIp)
+                        }
                     }
                 }
 
