@@ -1,20 +1,397 @@
 package com.zef.dndapp.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.zef.dndapp.data.repository.CharacterRepositoryImpl
+import com.zef.dndapp.domain.interpreter.DebugCommand
+import com.zef.dndapp.domain.interpreter.ExecutionLog
+import com.zef.dndapp.domain.interpreter.NodeExecutionContext
+import com.zef.dndapp.domain.interpreter.NodeGraphExecutor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import com.zef.dndapp.domain.model.AppState
+import com.zef.dndapp.domain.model.Player
+import com.zef.dndapp.domain.model.PlacedField
+import com.zef.dndapp.domain.model.PlayerCharacterData
+import com.zef.dndapp.domain.model.SessionState
 import com.zef.dndapp.domain.model.UserRole
+import com.zef.dndapp.domain.model.node.NodeGraph
+import com.zef.dndapp.domain.model.node.NodeType
+import com.zef.dndapp.domain.model.sheet.ValueDefinition
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
-class MainViewModel : ViewModel() {
+class MainViewModel(
+    application: Application
+) : AndroidViewModel(application) {
+
+    private val characterRepository = CharacterRepositoryImpl(application)
 
     private val _appState = MutableStateFlow(AppState())
     val appState: StateFlow<AppState> = _appState
 
-    fun setRole(role: UserRole) {
+    private val _sessionState = MutableStateFlow(SessionState())
+    val sessionState: StateFlow<SessionState> = _sessionState
 
-        _appState.value = _appState.value.copy(
-            role = role
+    private val _currentViewingDefinition = MutableStateFlow<ValueDefinition?>(null)
+    val currentViewingDefinition: StateFlow<ValueDefinition?> = _currentViewingDefinition
+
+    private val _availableDefinitions = MutableStateFlow<List<ValueDefinition>>(emptyList())
+    val availableDefinitions: StateFlow<List<ValueDefinition>> = _availableDefinitions
+
+    private val _currentGraph = MutableStateFlow<NodeGraph?>(null)
+    val currentGraph: StateFlow<NodeGraph?> = _currentGraph
+
+    private val _executionLog = MutableStateFlow<List<ExecutionLog>>(emptyList())
+    val executionLog: StateFlow<List<ExecutionLog>> = _executionLog
+
+    private val executor = NodeGraphExecutor()
+
+    private var onCharacterUpdateSend: ((String) -> Unit)? = null
+
+    fun setCharacterUpdateListener(listener: ((String) -> Unit)?) {
+        onCharacterUpdateSend = listener
+    }
+
+    fun applyCharacterUpdate(jsonContent: String) {
+        try {
+            val data = Json.decodeFromString<PlayerCharacterData>(jsonContent)
+            _sessionState.value = _sessionState.value.copy(
+                characterData = _sessionState.value.characterData + (data.playerId to data)
+            )
+            saveCharacter(data.playerId)
+        } catch (_: Exception) { }
+    }
+
+    init {
+        loadCharacters()
+    }
+
+    private fun loadCharacters() {
+        viewModelScope.launch {
+            val chars = characterRepository.getAllCharacters()
+            val dataMap = chars.associateBy { it.playerId }
+            _sessionState.value = _sessionState.value.copy(characterData = dataMap)
+        }
+    }
+
+    private fun saveCharacter(playerId: String) {
+        val data = _sessionState.value.characterData[playerId] ?: return
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            characterRepository.saveCharacter(data)
+        }
+    }
+
+    fun setRole(role: UserRole) {
+        _appState.value = _appState.value.copy(role = role)
+    }
+
+    fun createCharacterWithId(playerId: String, definition: ValueDefinition, playerName: String = "Персонаж"): PlayerCharacterData {
+        val defaults = definition.variables.associate { it.id to it.defaultValue }
+        val mins = definition.variables.mapNotNull { v -> v.min.toIntOrNull()?.let { v.id to it } } .toMap()
+        val maxs = definition.variables.mapNotNull { v -> v.max.toIntOrNull()?.let { v.id to it } } .toMap()
+        val data = PlayerCharacterData(
+            playerId = playerId,
+            definitionId = definition.id,
+            fieldValues = defaults,
+            fieldMin = mins,
+            fieldMax = maxs
         )
+        val player = Player(id = playerId, name = playerName)
+        _sessionState.value = _sessionState.value.copy(
+            players = _sessionState.value.players + player,
+            characterData = _sessionState.value.characterData + (playerId to data)
+        )
+        saveCharacter(playerId)
+        return data
+    }
+
+    fun createCharacterFromTemplate(definition: ValueDefinition, playerName: String = "Персонаж"): PlayerCharacterData {
+        val playerId = java.util.UUID.randomUUID().toString()
+        val defaults = definition.variables.associate { it.id to it.defaultValue }
+        val mins = definition.variables.mapNotNull { v -> v.min.toIntOrNull()?.let { v.id to it } }.toMap()
+        val maxs = definition.variables.mapNotNull { v -> v.max.toIntOrNull()?.let { v.id to it } }.toMap()
+        val data = PlayerCharacterData(
+            playerId = playerId,
+            definitionId = definition.id,
+            fieldValues = defaults,
+            fieldMin = mins,
+            fieldMax = maxs
+        )
+        val player = Player(id = playerId, name = playerName)
+        _sessionState.value = _sessionState.value.copy(
+            players = _sessionState.value.players + player,
+            characterData = _sessionState.value.characterData + (playerId to data)
+        )
+        saveCharacter(playerId)
+        return data
+    }
+
+    fun updateCharacterField(playerId: String, definitionId: String, fieldId: String, value: String) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId]
+            ?: PlayerCharacterData(playerId = playerId, definitionId = definitionId)
+        val newData = playerData.copy(
+            fieldValues = playerData.fieldValues + (fieldId to value)
+        )
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        triggerEvents(fieldId, value)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun updateCharacterMin(playerId: String, definitionId: String, fieldId: String, value: Int) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId]
+            ?: PlayerCharacterData(playerId = playerId, definitionId = definitionId)
+        val newData = playerData.copy(
+            fieldMin = playerData.fieldMin + (fieldId to value)
+        )
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun updateCharacterMax(playerId: String, definitionId: String, fieldId: String, value: Int) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId]
+            ?: PlayerCharacterData(playerId = playerId, definitionId = definitionId)
+        val newData = playerData.copy(
+            fieldMax = playerData.fieldMax + (fieldId to value)
+        )
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+    }
+
+    fun updateCharacterDefinition(playerId: String, definitionId: String) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newData = playerData.copy(definitionId = definitionId)
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+    }
+
+    fun addPlacedField(playerId: String, variableId: String, x: Float, y: Float) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        if (playerData.placedFields.any { it.variableId == variableId }) return
+        val newData = playerData.copy(
+            placedFields = playerData.placedFields + PlacedField(variableId = variableId, x = x, y = y)
+        )
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun movePlacedField(playerId: String, variableId: String, dx: Float, dy: Float) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newFields = playerData.placedFields.map {
+            if (it.variableId == variableId) it.copy(x = it.x + dx, y = it.y + dy) else it
+        }
+        val newData = playerData.copy(placedFields = newFields)
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun resizePlacedField(playerId: String, variableId: String, customWidth: Float, customHeight: Float) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newFields = playerData.placedFields.map {
+            if (it.variableId == variableId) it.copy(customWidth = customWidth, customHeight = customHeight) else it
+        }
+        val newData = playerData.copy(placedFields = newFields)
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun removePlacedField(playerId: String, variableId: String) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newData = playerData.copy(
+            placedFields = playerData.placedFields.filter { it.variableId != variableId }
+        )
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun getAllCharacters(): List<PlayerCharacterData> {
+        return _sessionState.value.characterData.values.toList()
+    }
+
+    fun deleteCharacter(playerId: String) {
+        val current = _sessionState.value
+        _sessionState.value = current.copy(
+            players = current.players.filter { it.id != playerId },
+            characterData = current.characterData - playerId
+        )
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            characterRepository.deleteCharacter(playerId)
+        }
+    }
+
+    fun setAvailableDefinitions(definitions: List<ValueDefinition>) {
+        _availableDefinitions.value = definitions
+    }
+
+    fun setCurrentViewingDefinition(definition: ValueDefinition) {
+        _currentViewingDefinition.value = definition
+    }
+
+    fun setCurrentGraph(graph: NodeGraph) {
+        _currentGraph.value = graph
+    }
+
+    private var debugChannel: kotlinx.coroutines.channels.Channel<DebugCommand>? = null
+    private var debugJob: kotlinx.coroutines.Job? = null
+
+    private val _debugNodeId = MutableStateFlow<String?>(null)
+    val debugNodeId: StateFlow<String?> = _debugNodeId
+
+    private val _isDebugging = MutableStateFlow(false)
+    val isDebugging: StateFlow<Boolean> = _isDebugging
+
+    fun executeGraphFromStart(graph: NodeGraph) {
+        _executionLog.value = emptyList()
+        _currentGraph.value = graph
+        _isDebugging.value = false
+        _debugNodeId.value = null
+        debugJob = viewModelScope.launch {
+            val context = createContext(graph)
+            executor.executeFromStart(context)
+            _debugNodeId.value = null
+        }
+    }
+
+    fun executeGraphWithCharacter(graph: NodeGraph, playerId: String) {
+        _executionLog.value = emptyList()
+        _currentGraph.value = graph
+        _isDebugging.value = false
+        _debugNodeId.value = null
+        debugJob = viewModelScope.launch {
+            val context = createContext(graph, playerId)
+            executor.executeFromStart(context)
+            _debugNodeId.value = null
+        }
+    }
+
+    fun debugGraphFromStart(graph: NodeGraph) {
+        _executionLog.value = emptyList()
+        _currentGraph.value = graph
+        _isDebugging.value = true
+        _debugNodeId.value = null
+        debugChannel = kotlinx.coroutines.channels.Channel()
+        debugJob = viewModelScope.launch {
+            val context = createContext(graph).apply {
+                debugMode = true
+                onBeforeNodeExecution = { nodeId ->
+                    _debugNodeId.value = nodeId
+                    debugChannel!!.receive()
+                }
+            }
+            executor.executeFromStart(context)
+            _debugNodeId.value = null
+            _isDebugging.value = false
+        }
+    }
+
+    fun debugStep() {
+        debugChannel?.trySend(DebugCommand.STEP)
+    }
+
+    fun debugContinue() {
+        debugChannel?.trySend(DebugCommand.CONTINUE)
+    }
+
+    fun debugStop() {
+        debugJob?.cancel()
+        debugChannel?.close()
+        _debugNodeId.value = null
+        _isDebugging.value = false
+    }
+
+    private fun createContext(graph: NodeGraph, specificPlayerId: String? = null): NodeExecutionContext {
+        val playerData = specificPlayerId?.let { pid ->
+            _sessionState.value.characterData[pid]
+        } ?: _sessionState.value.characterData.values.firstOrNull()
+        val definitionId = playerData?.definitionId
+        val playerId = playerData?.playerId
+        return NodeExecutionContext(
+            graph = graph,
+            onFieldRead = { fieldId ->
+                playerId?.let { pid ->
+                    _sessionState.value.characterData[pid]?.fieldValues?.get(fieldId)
+                } ?: definitionId?.let { defId ->
+                    _availableDefinitions.value.find { it.id == defId }
+                        ?.variables?.find { it.id == fieldId }
+                        ?.defaultValue?.takeIf { it.isNotEmpty() }
+                }
+            },
+            onFieldWrite = { fieldId, value ->
+                if (playerId != null && definitionId != null) {
+                    updateCharacterField(playerId, definitionId, fieldId, value)
+                }
+            },
+            onFieldReadMin = { fieldId ->
+                playerId?.let { pid ->
+                    _sessionState.value.characterData[pid]?.fieldMin?.get(fieldId)
+                }
+            },
+            onFieldReadMax = { fieldId ->
+                playerId?.let { pid ->
+                    _sessionState.value.characterData[pid]?.fieldMax?.get(fieldId)
+                }
+            },
+            onFieldWriteMin = { fieldId, value ->
+                if (playerId != null && definitionId != null) {
+                    updateCharacterMin(playerId, definitionId, fieldId, value)
+                }
+            },
+            onFieldWriteMax = { fieldId, value ->
+                if (playerId != null && definitionId != null) {
+                    updateCharacterMax(playerId, definitionId, fieldId, value)
+                }
+            },
+            onLog = { log ->
+                _executionLog.value = _executionLog.value + log
+            }
+        )
+    }
+
+    private fun triggerEvents(fieldId: String, value: String) {
+        val graph = _currentGraph.value ?: return
+        val eventNodes = graph.nodes.filter {
+            it.type == NodeType.EVENT && it.params["fieldId"] == fieldId
+        }
+        if (eventNodes.isEmpty()) return
+
+        viewModelScope.launch {
+            for (eventNode in eventNodes) {
+                val context = createContext(graph)
+                executor.executeFromEvent(context, eventNode.id, value)
+            }
+        }
     }
 }

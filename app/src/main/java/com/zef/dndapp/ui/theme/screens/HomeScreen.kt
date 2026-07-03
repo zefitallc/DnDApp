@@ -31,7 +31,7 @@ fun HomeScreen(
             Button(
                 onClick = onStartClick
             ) {
-                Text("Start")
+                Text("Начать")
             }
         }
     }

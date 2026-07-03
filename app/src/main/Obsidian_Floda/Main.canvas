@@ -1,0 +1,22 @@
+{
+	"nodes":[
+		{"id":"a8afbabfe65f1c64","type":"file","file":"ДнД/Характеристики.md","x":99,"y":-169,"width":301,"height":349,"color":"6"},
+		{"id":"3c27cf46bcba6c80","type":"file","file":"ДнД/LvL 7.md","x":400,"y":-169,"width":200,"height":175,"color":"3"},
+		{"id":"0ae4c278cce7fb4e","type":"file","file":"ДнД/HP.md","x":400,"y":51,"width":200,"height":129,"color":"1"},
+		{"id":"01e8a6ab03eb63f9","type":"file","file":"ДнД/КД-ПУ.md","x":600,"y":6,"width":450,"height":174,"color":"#0000ff"},
+		{"id":"88c1b4f2ff58f37e","type":"text","text":"# Кровь:\n  ### 1. Тело: 5/5\n  ### 2. Кольцо: 2/2","x":99,"y":180,"width":301,"height":147,"color":"#ff6969"},
+		{"id":"1f4f44b1f18d67aa","type":"text","text":"# Температура: 6/2","x":99,"y":327,"width":301,"height":99,"color":"1"},
+		{"id":"8c20a1ead5151734","type":"file","file":"ДнД/Мана.md","x":394,"y":240,"width":182,"height":273,"color":"5"},
+		{"id":"c1a4f9c526222135","type":"text","text":"# Здоровье:\n## ментальное: 20/20\n## душевное: 10/10","x":600,"y":-212,"width":283,"height":218},
+		{"id":"2411551022fd3e16","type":"file","file":"ДнД/Money.md","x":883,"y":-122,"width":167,"height":128,"color":"3"},
+		{"id":"cc5d1cdcbbb3777a","type":"file","file":"ДнД/Инвентарь.md","x":600,"y":240,"width":920,"height":1324,"color":"4"},
+		{"id":"7fe12617342d98e4","type":"file","file":"ДнД/Заклинания.md","x":100,"y":513,"width":476,"height":767,"color":"6"},
+		{"id":"aaa7f991a2209030","type":"file","file":"ДнД/Оружие.md","x":1520,"y":240,"width":600,"height":520},
+		{"id":"5f53acf2a794c524","type":"file","file":"ДнД/Способности.md","x":1520,"y":760,"width":1040,"height":1200,"color":"5"},
+		{"id":"52a39f77e6d524be","type":"file","file":"ДнД/Прокачка оружия.md","x":1520,"y":-160,"width":600,"height":360},
+		{"id":"d0d1434ae7d9323e","type":"text","text":"# Профессия:\n### Механик\n\n","x":1060,"y":-120,"width":219,"height":125},
+		{"id":"d1493f5a4cfed168","type":"text","text":"# Стиль:\n### Постигающего небеса","x":1060,"y":6,"width":273,"height":177},
+		{"id":"377c8c31a1a11500","type":"text","text":"# отжимания \n### 100/0","x":1279,"y":-120,"width":241,"height":125}
+	],
+	"edges":[]
+}
