@@ -8,16 +8,18 @@ com.zef.dndapp/
 ├── domain/
 │   ├── model/
 │   │   ├── AppState.kt               — Глобальное состояние (роль)
-│   │   ├── SessionState.kt           — Сессия (игроки + данные персонажей)
+│   │   ├── SessionState.kt           — Сессия (игроки + данные + activeGraphId + isGameRunning)
+│   │   ├── SessionSnapshot.kt        — Снэпшот сессии (save/load игры)
 │   │   ├── Player.kt                 — Модель игрока (id, name)
 │   │   ├── PlayerCharacterData.kt    — Runtime-данные листа персонажа (+ min/max maps)
+│   │   ├── PlacedField.kt            — Позиция виджета на canvas
 │   │   ├── UserRole.kt               — MASTER / PLAYER
 │   │   ├── sheet/
 │   │   │   ├── ValueDefinition.kt    — Определение значения (имя, тип, default, min, max)
-│   │   │   └── VariableDef.kt        — Переменная внутри определения (id → auto-gen)
+│   │   │   └── VariableDef.kt        — Переменная внутри определения
 │   │   └── node/
 │   │       ├── Node.kt               — Узел графа
-│   │       ├── NodeType.kt           — 17 типов узлов
+│   │       ├── NodeType.kt           — 22 типа узлов
 │   │       ├── NodePort.kt           — Порт узла
 │   │       ├── NodeConnection.kt     — Связь между портами
 │   │       ├── NodeGraph.kt          — Граф = nodes + connections
@@ -26,20 +28,26 @@ com.zef.dndapp/
 │   │       └── factory/
 │   │           └── NodeFactory.kt    — Создание узлов с портами/параметрами
 │   ├── interpreter/
-│   │   ├── NodeExecutionContext.kt   — Контекст выполнения графа (min/max callbacks)
-│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (рекурсивный обход)
+│   │   ├── NodeExecutionContext.kt   — Контекст выполнения (+ debugMode, onBeforeNodeExecution)
+│   │   ├── DebugCommand.kt           — STEP / CONTINUE / STOP
+│   │   ├── ExecutionLog.kt           — Лог выполнения ноды
+│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (22 типа нод)
 │   └── repository/
 │       ├── ValueRepository.kt        — Интерфейс для определений значений
 │       ├── NodeRepository.kt         — Интерфейс для графов
-│       └── CharacterRepository.kt    — Интерфейс для персонажей
+│       ├── CharacterRepository.kt    — Интерфейс для персонажей
+│       └── SessionRepository.kt      — Интерфейс для снэпшотов
 ├── data/
 │   └── repository/
 │       ├── ValueRepositoryImpl.kt    — JSON в filesDir/definitions/
 │       ├── NodeRepositoryImpl.kt     — JSON в filesDir/graphs/
-│       └── CharacterRepositoryImpl.kt— JSON в filesDir/characters/
+│       ├── CharacterRepositoryImpl.kt— JSON в filesDir/characters/
+│       └── SessionRepositoryImpl.kt  — JSON в filesDir/sessions/
+├── service/
+│   └── MechanicsService.kt           — Foreground Service для механик
 ├── viewmodel/
-│   ├── MainViewModel.kt              — AppState + SessionState + executor + min/max
-│   ├── NodeEditorViewModel.kt        — Редактор графа (CRUD графов)
+│   ├── MainViewModel.kt              — AppState + SessionState + executor + min/max + game lifecycle + sessions
+│   ├── NodeEditorViewModel.kt        — Редактор графа (CRUD графов, экспорт/импорт)
 │   └── ValueEditorViewModel.kt       — Редактор определений значений
 ├── ui/
 │   └── theme/
@@ -52,14 +60,14 @@ com.zef.dndapp/
 │           ├── ModeSelectScreen.kt
 │           ├── MasterScreen.kt
 │           ├── PlayerScreen.kt
+│           ├── PlayerCharacterListScreen.kt
 │           └── editor/
-│               ├── NodeEditorScreen.kt              — Визуальный редактор графа + LogPanel
+│               ├── NodeEditorScreen.kt              — Визуальный редактор графа + LogPanel + debug
 │               ├── ValueListScreen.kt                — Список определений
 │               ├── ValueEditorScreen.kt              — Редактор определения
 │               ├── SheetViewerScreen.kt              — Просмотр/редактирование листа
 │               ├── VariableEditDialog.kt             — Диалог редактирования переменной
-│               ├── CharacterCanvasScreen.kt          — Obsidian-подобный canvas листа
-│               └── PlayerCharacterListScreen.kt      — Список персонажей игрока
+│               └── CharacterCanvasScreen.kt          — Obsidian-подобный canvas листа
 └── network/
     ├── server/
     │   └── GameServer.kt    — TCP сервер (порт 9999)
@@ -87,17 +95,23 @@ com.zef.dndapp/
 #### 1.1 Редактор графа (`NodeEditorScreen.kt`)
 - Холст с панорамированием, масштабированием
 - Три режима: PAN / DRAG / CONNECT
-- Добавление нод через меню "+ Нод"
-- Контекстное меню по долгому тапу для настройки нод (MATH, COMPARE, LOOP, DELAY, BRANCH, EVENT, SHEET_FIELD, MODIFIER, VARIABLE_SET, VARIABLE_GET, TEXT)
+- Добавление нод через меню "+ Нод" (отсортировано по русскому названию)
+- Контекстное меню по долгому тапу для настройки нод
 - Создание/удаление связей между портами (режим CONNECT, re-tap удаляет)
 - Удаление нод
 - **LogPanel** внизу — показывает лог выполнения (автоскролл)
-- **Фикс лэйаута** (июль 2026):
-  - Убран Box-обёртка и `Modifier.align` из LogPanel
-  - TopAppBar: только title + back (без actions — кнопки перенесены в список туду)
-  - `padding(padding)` восстановлен на Column (без него контент не виден — под TopAppBar/statusBar)
-  - Баланс скобок: 172 `{` / 172 `}`
-  - Сборка `assembleDebug` успешна
+- **Меню графов** (FilledTonalButton → DropdownMenu):
+  - Список сохранённых графов
+  - "💾 Сохранить" — сохраняет текущий граф
+  - "📤 Экспорт JSON" — Share Intent
+  - "📥 Импорт JSON" — file picker (OpenDocument)
+  - "📋 Вставить из буфера" — вставка JSON из буфера обмена
+  - Кнопка удаления графа (×) у каждого элемента
+  - Long-press → диалог переименования
+- **Debug mode** (июль 2026):
+  - Step-by-step выполнение с подсветкой текущего узла (зелёная рамка)
+  - Кнопки: Step / Continue / Stop
+  - Вызов из NodeEditorScreen, управление через MainViewModel
 
 #### 1.2 Исполнитель графа (`NodeGraphExecutor.kt`)
 - `executeFromStart()` — запуск от START-нода
@@ -106,6 +120,7 @@ com.zef.dndapp/
 - On-demand резолвинг входных данных (трассировка назад по соединениям)
 - Защита от бесконечных циклов (MAX_EXECUTIONS_PER_NODE = 1000)
 - **SHEET_FIELD**: поддержка min/max (чтение/запись через контекст)
+- **Debug mode**: вызов `onBeforeNodeExecution(nodeId)` перед каждым узлом
 
 | Тип ноды | Реализация |
 |---|---|
@@ -126,13 +141,21 @@ com.zef.dndapp/
 | EVENT | Триггер извне (не запускается сам) |
 | SHEET_FIELD | Читает/пишет поле персонажа (вход/запись/мин/макс) |
 | MODIFIER | D&D модификатор: (value - 10) / 2 |
+| ADVANTAGE | Бросок 2d20, выбор min/max |
+| DICE_EXPRESSION | Полное выражение: 1d20+5-2d6 |
+| CONCAT | Конкатенация строк A + B с разделителем |
+| TABLE_LOOKUP | Поиск ключа в JSON-таблице |
+| ABILITY_CHECK | Проверка характеристики: d20 + модификатор vs DC, ветки "успех"/"провал" |
 
 #### 1.3 Интеграция (`MainViewModel.kt`)
 - `currentGraph` — хранит текущий граф
 - `executionLog` — StateFlow<List<ExecutionLog>> для UI
 - `executeGraphFromStart(graph)` — запуск через viewModelScope
+- `executeGraphWithCharacter(graph, playerId)` — запуск с привязкой к конкретному персонажу
+- `debugGraphFromStart(graph)` — отладка
 - `triggerEvents(fieldId, value)` — при изменении поля проверяет EVENT-ноды в currentGraph
-- Вызов `triggerEvents` автоматически из `updateCharacterField()`
+- `triggerGameEvents(fieldId, value)` — при activeGraphId и isGameRunning выполняет EVENT-ноды активного графа
+- `applyCharacterUpdate()` — теперь тоже вызывает triggerGameEvents
 - `updateCharacterMin/Max` — обновление min/max значений полей
 
 ### 2. Листы персонажей → "Значения"
@@ -155,7 +178,7 @@ com.zef.dndapp/
 
 #### 2.3 Персистентность персонажей
 - `CharacterRepositoryImpl` — JSON в `filesDir/characters/*.json`
-- Автосохранение при `updateCharacterField()` через `autoSaveJob`
+- Автосохранение при `updateCharacterField()` через `saveCharacter()`
 - Методы: `load`, `save`, `listCharacterFiles`, `delete`
 - `MainViewModel`: `createCharacterFromTemplate()` + load/save/delete
 
@@ -167,8 +190,7 @@ com.zef.dndapp/
 
 ### 3. Навигация
 - Home → ModeSelect → Master / Player
-- Маршруты переименованы: `VALUE_LIST`, `VALUE_EDITOR`, `NODE_EDITOR`, `SHEET_VIEWER`
-- Аргументы маршрутов: templateId → definitionId, playerId
+- Маршруты переименованы: `VALUE_LIST`, `VALUE_EDITOR`, `NODE_EDITOR`, `SHEET_VIEWER`, `CHARACTER_CANVAS`
 - **Старые файлы удалены**: устаревшие экраны/вью-модели
 
 ### 4. Сеть
@@ -177,9 +199,9 @@ com.zef.dndapp/
 - UDP discovery: сервер шлёт "DND_HOST" на порт 8888, клиент слушает
 - TCP: сервер на порту 9999, клиент подключается
 - Сообщения в JSON: GameMessage(type, sender, content)
-- Типы: CHAT, DICE_ROLL, PLAYER_JOIN, PLAYER_LEAVE, CHARACTER_UPDATE
+- Типы: CHAT, DICE_ROLL, PLAYER_JOIN, PLAYER_LEAVE, CHARACTER_UPDATE, DEFINITIONS_LIST
 
-#### 4.2 Фиксы (июнь 2026)
+#### 4.2 Фиксы
 - Сервер хранит список клиентов, корректная рассылка
 - Broadcast/stop/disconnect lifecycle
 - Пермишены (интернет)
@@ -187,56 +209,71 @@ com.zef.dndapp/
 
 ### 5. Персистентность графов
 - `NodeRepositoryImpl` — JSON в `filesDir/graphs/*.json`
-- `NodeEditorViewModel`: `newGraph()`, `loadGraph()`, `saveGraph()`, `deleteGraph()`
-- Graph list: FilledTonalButton + DropdownMenu с сохранёнными графами
-- **Фикс** (июль 2026): убран вложенный `clickable`, `Row` заменён на `DropdownMenuItem` + `IconButton`
+- `NodeEditorViewModel`: `newGraph()`, `loadGraph()`, `saveGraph()`, `deleteGraph()`, `renameGraph()`
+- `exportGraphJson()` / `importGraphFromJson()` — экспорт/импорт
+- Graph list: DropdownMenu с сохранёнными графами, кнопка удаления, long-press rename
 
-### 6. Canvas-лист персонажа (июль 2026)
+### 6. Canvas-лист персонажа
 
 #### 6.1 Модели
 - `PlacedField` — позиция (x, y), размер (customWidth/customHeight), variableId
-- `PlayerCharacterData.placedFields: List<PlacedField>` — список размещённых виджетов
-- `MainViewModel.availableDefinitions` — наборы определений от мастера
+- `PlayerCharacterData.placedFields: List<PlacedField>`
+- `MainViewModel.availableDefinitions`
 
 #### 6.2 CharacterCanvasScreen
-- Obsidian-подобный canvas: свободное расположение виджетов, цветовая кодировка секций (6 цветов)
-- Типы виджетов: **Заголовок** (редактируемый), **Текст** (редактируемый), **Значения** (из набора мастера, с OutlinedTextField)
-- Drag по пустому месту — панорамирование канваса (canvasOffset)
+- Obsidian-подобный canvas: свободное расположение, цветовая кодировка секций
+- Типы виджетов: Заголовок, Текст, Значения
+- Drag по пустому месту — панорамирование
 - Drag по виджету — перемещение
-- Тап на заголовке/тексте — диалог редактирования
+- Тап — диалог редактирования
 - Долгий тап — контекстное меню "Удалить"
-- Зум/scale и resize-хендлы — удалены (были баги)
-- Новые виджеты создаются по центру видимого вьюпорта
 
 #### 6.3 Определения от мастера → игрок
 - `DEFINITIONS_LIST` — новое сетевое сообщение
 - Мастер передаёт определения при `PLAYER_JOIN`
-- `PlayerScreen` получает и сохраняет через `setAvailableDefinitions`
-- `MasterScreen`: кнопка "Тест персонажа" → CharacterCanvasScreen с локальными определениями
 
-#### 6.4 Персистентность
-- `saveCharacter` — синхронный (runBlocking вместо viewModelScope.launch), исключает race condition с deleteCharacter
-- `deleteCharacter` — удаление из памяти + JSON файла
-- `PlayerCharacterListScreen` — список персонажей (имя из fieldValues), долгий тап → удаление с подтверждением
+### 7. Master — управление игрой (июль 2026)
 
-#### 6.5 Сеть
-- `CHARACTER_UPDATE` ретранслируется через `server.broadcast`
-- `PlayerScreen` отправляет CHARACTER_UPDATE при изменении полей (фильтр self-messages)
-- `MainViewModel`: `setCharacterUpdateListener` / `applyCharacterUpdate(json)`
-- `applyCharacterUpdate` не вызывает `onCharacterUpdateSend` (избежание циклов)
+#### 7.1 Запуск/остановка игры
+- `SessionState` — `activeGraphId: String?` и `isGameRunning: Boolean`
+- `MainViewModel.setActiveGraph(graphId)`, `startGame()`, `stopGame()`
+- `startGame()`: загружает активный граф, выполняет START-узел, запускает Foreground Service
+- `stopGame()`: отменяет выполнение, останавливает службу
+- `triggerGameEvents()` — автоматический запуск EVENT-нодов активного графа при изменении любого поля (включая получения по сети)
+
+#### 7.2 Foreground Service
+- `MechanicsService.kt` — Foreground Service с каналом `mechanics_channel`
+- Уведомление «Игровые механики активны» (START_STICKY)
+- Предотвращает убийство процесса при сворачивании
+
+#### 7.3 UI (MasterScreen.kt)
+- Выпадающий список выбора активного графа из сохранённых
+- Кнопки "Запустить игру" / "Остановить игру"
+- Индикатор состояния
+- **"Сохранить игру"** — диалог ввода названия → снэпшот сессии
+- **"Загрузить игру"** — список снэпшотов (дата/время), тап для загрузки, кнопка удаления
+
+#### 7.4 Сохранение/загрузка сессии
+- `SessionSnapshot(id, name, timestamp, players, characterData, activeGraphId)`
+- `SessionRepository` — JSON в `filesDir/sessions/*.json`
+- `loadSession(id)` — восстанавливает players + characterData + activeGraphId
+- `saveSession(name)` — создаёт снэпшот из текущего состояния
+
+### 8. Графы — экспорт/импорт
+- **Экспорт**: Share Intent → любой мессенджер/файл
+- **Импорт**: file picker (ActivityResultContracts.OpenDocument)
+- **Импорт из буфера обмена**: "📋 Вставить из буфера" — читает JSON из clipboard
+
+### 9. GitHub
+- Репозиторий: `git@github.com:zefitallc/DnDApp.git`
+- Ветка: `test`
+- SSH-аутентификация (без токенов в проекте)
 
 ---
 
 ## ❌ ЧТО ОСТАЛОСЬ (по приоритетам)
 
 ### 🔴 Приоритет 1: UI редактора механик — завершение
-
-#### [ ] Вернуть кнопки Графы / Run / +Нод в тело экрана
-- Сейчас TopAppBar: только title + back (actions удалены)
-- Нужно: Row с кнопками между TopAppBar и mode chips (или над canvas)
-- Run → `onExecuteGraph(graph)`
-- +Нод → `showAddMenu = true` → DropdownMenu
-- Графы → `showGraphList = true` → DropdownMenu
 
 #### [ ] Протестировать лэйаут на устройстве / эмуляторе
 - Проверить, что контент не уезжает вниз
@@ -245,27 +282,9 @@ com.zef.dndapp/
 
 ### 🟠 Приоритет 2: Master — управление игрой
 
-#### [x] Синхронизация CHARACTER_UPDATE по сети
-- **Server**: при получении CHARACTER_UPDATE рассылать всем клиентам
-- **Client**: при изменении characterData отправлять CHARACTER_UPDATE
-- **ViewModel**: `setCharacterUpdateListener` / `applyCharacterUpdate` в MainViewModel
-- **Master UI**: обновляет characterData при получении CHARACTER_UPDATE
-
-#### [x] Определения мастера → игрок (DEFINITIONS_LIST)
-- Передаются при PLAYER_JOIN, сохраняются через `setAvailableDefinitions`
-
 #### [ ] Просмотр листов игроков мастером
 - **Экран**: модальное окно в MasterScreen
 - **Отображать**: список игроков → выбрать → CharacterCanvasScreen (read-only или editable)
-
-#### [x] Экран создания персонажа (PlayerMode)
-- **Экран**: canvas-лист после выбора набора определений
-- **Сценарий**: игрок выбирает набор → создаётся персонаж → открывается canvas
-
-#### [x] Список персонажей (PlayerMode)
-- **Экран**: PlayerCharacterListScreen
-- **Функция**: показать сохранённых персонажей, долгий тап → удаление
-- **Данные**: хранить локально в JSON (CharacterRepository)
 
 ### 🟡 Приоритет 3: Локации
 
@@ -337,6 +356,18 @@ Run → MainViewModel.executeGraphFromStart(graph)
           → SessionState → UI
 ```
 
+### Поток игровых механик
+```
+Мастер → Старт игры → MainViewModel.startGame()
+  → загружает активный граф из NodeRepository
+  → NodeGraphExecutor.executeFromStart(context)
+  → MechanicsService (Foreground Service)
+Любое изменение поля персонажа → triggerGameEvents(fieldId, value)
+  → загружает активный граф
+  → ищет EVENT-ноды с совпадающим fieldId
+  → NodeGraphExecutor.executeFromEvent(context, eventNodeId, value)
+```
+
 ### Как добавить новый тип ноды
 1. Добавить в `NodeType.kt` enum
 2. Добавить порты и параметры по умолчанию в `NodeFactory.kt`
@@ -356,13 +387,16 @@ Run → MainViewModel.executeGraphFromStart(graph)
 | Контекст выполнения | `domain/interpreter/NodeExecutionContext.kt` |
 | ViewModel редактора | `viewmodel/NodeEditorViewModel.kt` |
 | Main ViewModel | `viewmodel/MainViewModel.kt` |
+| Foreground Service | `service/MechanicsService.kt` |
 | Определения значений | `domain/model/sheet/ValueDefinition.kt` |
 | Редактор значений | `ui/theme/screens/editor/ValueEditorScreen.kt` |
 | Просмотр листа | `ui/theme/screens/editor/SheetViewerScreen.kt` |
+| Canvas листа | `ui/theme/screens/editor/CharacterCanvasScreen.kt` |
 | ViewModel значений | `viewmodel/ValueEditorViewModel.kt` |
 | Репозиторий значений | `data/repository/ValueRepositoryImpl.kt` |
 | Репозиторий графов | `data/repository/NodeRepositoryImpl.kt` |
 | Репозиторий персонажей | `data/repository/CharacterRepositoryImpl.kt` |
+| Репозиторий снэпшотов | `data/repository/SessionRepositoryImpl.kt` |
 | Master экран | `ui/theme/screens/MasterScreen.kt` |
 | Player экран | `ui/theme/screens/PlayerScreen.kt` |
 | Сервер | `network/server/GameServer.kt` |

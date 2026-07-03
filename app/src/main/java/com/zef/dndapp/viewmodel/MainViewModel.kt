@@ -1,19 +1,24 @@
 package com.zef.dndapp.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zef.dndapp.data.repository.CharacterRepositoryImpl
+import com.zef.dndapp.data.repository.NodeRepositoryImpl
+import com.zef.dndapp.data.repository.SessionRepositoryImpl
 import com.zef.dndapp.domain.interpreter.DebugCommand
 import com.zef.dndapp.domain.interpreter.ExecutionLog
 import com.zef.dndapp.domain.interpreter.NodeExecutionContext
 import com.zef.dndapp.domain.interpreter.NodeGraphExecutor
+import com.zef.dndapp.service.MechanicsService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import com.zef.dndapp.domain.model.AppState
 import com.zef.dndapp.domain.model.Player
 import com.zef.dndapp.domain.model.PlacedField
 import com.zef.dndapp.domain.model.PlayerCharacterData
+import com.zef.dndapp.domain.model.SessionSnapshot
 import com.zef.dndapp.domain.model.SessionState
 import com.zef.dndapp.domain.model.UserRole
 import com.zef.dndapp.domain.model.node.NodeGraph
@@ -29,6 +34,8 @@ class MainViewModel(
 ) : AndroidViewModel(application) {
 
     private val characterRepository = CharacterRepositoryImpl(application)
+    private val nodeRepository = NodeRepositoryImpl(application)
+    private val sessionRepository = SessionRepositoryImpl(application)
 
     private val _appState = MutableStateFlow(AppState())
     val appState: StateFlow<AppState> = _appState
@@ -48,9 +55,14 @@ class MainViewModel(
     private val _executionLog = MutableStateFlow<List<ExecutionLog>>(emptyList())
     val executionLog: StateFlow<List<ExecutionLog>> = _executionLog
 
+    private val _savedSessions = MutableStateFlow<List<SessionSnapshot>>(emptyList())
+    val savedSessions: StateFlow<List<SessionSnapshot>> = _savedSessions
+
     private val executor = NodeGraphExecutor()
 
     private var onCharacterUpdateSend: ((String) -> Unit)? = null
+
+    private var gameJob: Job? = null
 
     fun setCharacterUpdateListener(listener: ((String) -> Unit)?) {
         onCharacterUpdateSend = listener
@@ -63,11 +75,15 @@ class MainViewModel(
                 characterData = _sessionState.value.characterData + (data.playerId to data)
             )
             saveCharacter(data.playerId)
+            for ((fieldId, value) in data.fieldValues) {
+                triggerGameEvents(fieldId, value)
+            }
         } catch (_: Exception) { }
     }
 
     init {
         loadCharacters()
+        loadSavedSessions()
     }
 
     private fun loadCharacters() {
@@ -332,6 +348,78 @@ class MainViewModel(
         _isDebugging.value = false
     }
 
+    private fun loadSavedSessions() {
+        viewModelScope.launch {
+            _savedSessions.value = sessionRepository.getAllSnapshots()
+        }
+    }
+
+    fun saveSession(name: String) {
+        val state = _sessionState.value
+        val snapshot = SessionSnapshot(
+            id = java.util.UUID.randomUUID().toString(),
+            name = name,
+            timestamp = System.currentTimeMillis(),
+            players = state.players,
+            characterData = state.characterData,
+            activeGraphId = state.activeGraphId
+        )
+        viewModelScope.launch {
+            sessionRepository.saveSnapshot(snapshot)
+            _savedSessions.value = sessionRepository.getAllSnapshots()
+        }
+    }
+
+    fun loadSession(id: String) {
+        viewModelScope.launch {
+            val snapshot = sessionRepository.getSnapshot(id) ?: return@launch
+            _sessionState.value = _sessionState.value.copy(
+                players = snapshot.players,
+                characterData = snapshot.characterData,
+                activeGraphId = snapshot.activeGraphId
+            )
+            for ((playerId, data) in snapshot.characterData) {
+                characterRepository.saveCharacter(data)
+            }
+        }
+    }
+
+    fun deleteSession(id: String) {
+        viewModelScope.launch {
+            sessionRepository.deleteSnapshot(id)
+            _savedSessions.value = sessionRepository.getAllSnapshots()
+        }
+    }
+
+    fun setActiveGraph(graphId: String?) {
+        _sessionState.value = _sessionState.value.copy(activeGraphId = graphId)
+    }
+
+    fun startGame() {
+        val graphId = _sessionState.value.activeGraphId ?: return
+        viewModelScope.launch {
+            val graph = nodeRepository.getGraph(graphId) ?: return@launch
+            _sessionState.value = _sessionState.value.copy(isGameRunning = true)
+            _executionLog.value = emptyList()
+            val context = createContext(graph)
+            gameJob = viewModelScope.launch {
+                executor.executeFromStart(context)
+            }
+            val ctx = getApplication<Application>()
+            val intent = Intent(ctx, MechanicsService::class.java)
+            ctx.startForegroundService(intent)
+        }
+    }
+
+    fun stopGame() {
+        gameJob?.cancel()
+        gameJob = null
+        _sessionState.value = _sessionState.value.copy(isGameRunning = false)
+        val ctx = getApplication<Application>()
+        val intent = Intent(ctx, MechanicsService::class.java)
+        ctx.stopService(intent)
+    }
+
     private fun createContext(graph: NodeGraph, specificPlayerId: String? = null): NodeExecutionContext {
         val playerData = specificPlayerId?.let { pid ->
             _sessionState.value.characterData[pid]
@@ -388,6 +476,21 @@ class MainViewModel(
         if (eventNodes.isEmpty()) return
 
         viewModelScope.launch {
+            for (eventNode in eventNodes) {
+                val context = createContext(graph)
+                executor.executeFromEvent(context, eventNode.id, value)
+            }
+        }
+    }
+
+    private fun triggerGameEvents(fieldId: String, value: String) {
+        if (!_sessionState.value.isGameRunning) return
+        val graphId = _sessionState.value.activeGraphId ?: return
+        viewModelScope.launch {
+            val graph = nodeRepository.getGraph(graphId) ?: return@launch
+            val eventNodes = graph.nodes.filter {
+                it.type == NodeType.EVENT && it.params["fieldId"] == fieldId
+            }
             for (eventNode in eventNodes) {
                 val context = createContext(graph)
                 executor.executeFromEvent(context, eventNode.id, value)

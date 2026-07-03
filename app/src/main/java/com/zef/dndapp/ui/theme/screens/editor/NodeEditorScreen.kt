@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +75,7 @@ fun NodeEditorScreen(
     val connectingPort by viewModel.connectingPort.collectAsState()
     val savedGraphs by viewModel.savedGraphs.collectAsState()
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val importContract = ActivityResultContracts.OpenDocument()
     val importLauncher = rememberLauncherForActivityResult(importContract) { uri: android.net.Uri? ->
         if (uri != null) {
@@ -380,6 +382,18 @@ fun NodeEditorScreen(
                             text = { Text("📥 Импорт JSON") },
                             onClick = {
                                 importLauncher.launch(arrayOf("application/json", "*/*"))
+                                showGraphList = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("📋 Вставить из буфера") },
+                            onClick = {
+                                val text = clipboardManager.getText()?.text
+                                if (text != null && viewModel.importGraphFromJson(text)) {
+                                    android.widget.Toast.makeText(context, "Граф вставлен из буфера", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    android.widget.Toast.makeText(context, "Ошибка: в буфере нет валидного JSON графа", android.widget.Toast.LENGTH_LONG).show()
+                                }
                                 showGraphList = false
                             }
                         )

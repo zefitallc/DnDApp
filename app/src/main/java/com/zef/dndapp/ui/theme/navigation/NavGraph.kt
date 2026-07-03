@@ -49,9 +49,11 @@ fun NavGraph() {
 
         composable(Routes.MASTER) {
             val defs by valueEditorViewModel.definitions.collectAsState()
+            val graphs by nodeEditorViewModel.savedGraphs.collectAsState()
             MasterScreen(
                 mainViewModel = mainViewModel,
                 definitions = defs,
+                savedGraphs = graphs,
                 onOpenValuesEditor = {
                     navController.navigate(Routes.VALUE_LIST)
                 },
