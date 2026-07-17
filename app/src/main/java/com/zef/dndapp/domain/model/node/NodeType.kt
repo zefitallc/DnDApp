@@ -22,5 +22,6 @@ enum class NodeType(val displayName: String, val color: Long) {
     DICE_EXPRESSION("Выражение дайсов", 0xFFFF8C00),
     CONCAT("Конкатенация", 0xFF5C6BC0),
     TABLE_LOOKUP("Поиск по таблице", 0xFFAB47BC),
-    ABILITY_CHECK("Проверка характеристики", 0xFF43A047)
+    ABILITY_CHECK("Проверка характеристики", 0xFF43A047),
+    BUTTON("Кнопка", 0xFFE91E63)
 }

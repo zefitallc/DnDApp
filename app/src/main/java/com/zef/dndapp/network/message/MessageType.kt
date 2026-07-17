@@ -10,5 +10,6 @@ enum class MessageType {
 
     PLAYER_LEAVE,
 
-    CHARACTER_UPDATE
+    CHARACTER_UPDATE,
+    DEFINITIONS_LIST
 }

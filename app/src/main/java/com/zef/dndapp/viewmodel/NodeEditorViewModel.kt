@@ -162,6 +162,15 @@ class NodeEditorViewModel(
             return
         }
 
+        val fromNode = g.nodes.find { it.id == from.first } ?: return
+        val toNode = g.nodes.find { it.id == toNodeId } ?: return
+        val fromPort = fromNode.outputs.find { it.id == from.second }
+        val toPort = toNode.inputs.find { it.id == toPortId }
+        if (fromPort == null || toPort == null) {
+            _connectingPort.value = null
+            return
+        }
+
         val existing = g.connections.find {
             it.fromNodeId == from.first && it.fromPortId == from.second &&
                 it.toNodeId == toNodeId && it.toPortId == toPortId

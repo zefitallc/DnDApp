@@ -8,5 +8,7 @@ data class PlacedField(
     val x: Float = 0f,
     val y: Float = 0f,
     val customWidth: Float = 0f,
-    val customHeight: Float = 0f
+    val customHeight: Float = 0f,
+    val isPinned: Boolean = false,
+    val colorIndex: Int = -1
 )

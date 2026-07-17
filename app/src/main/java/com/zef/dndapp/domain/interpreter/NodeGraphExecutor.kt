@@ -72,6 +72,7 @@ class NodeGraphExecutor {
             NodeType.CONCAT -> execConcat(context, node)
             NodeType.TABLE_LOOKUP -> execTableLookup(context, node)
             NodeType.ABILITY_CHECK -> execAbilityCheck(context, node)
+            NodeType.BUTTON -> execButton(context, node)
         }
     }
 
@@ -101,6 +102,12 @@ class NodeGraphExecutor {
         context.evaluatedOutputs[nodeId to portId]?.let { return it }
         executeNode(context, nodeId)
         return context.evaluatedOutputs[nodeId to portId]
+    }
+
+    private fun isNodeApplicableToCharacter(context: NodeExecutionContext, node: Node): Boolean {
+        val charId = node.params["characterId"] ?: return true
+        if (charId == "all") return true
+        return charId == context.targetPlayerId
     }
 
     private fun getPortIdByLabel(ports: List<NodePort>, label: String): String {
@@ -224,7 +231,9 @@ class NodeGraphExecutor {
 
     private fun execInputField(context: NodeExecutionContext, node: Node) {
         val fieldId = node.params["fieldId"] ?: ""
-        val value = context.onFieldRead(fieldId) ?: ""
+        val value = if (isNodeApplicableToCharacter(context, node)) {
+            context.onFieldRead(fieldId) ?: ""
+        } else ""
         val outPort = getPortIdByLabel(node.outputs, "значение")
         context.evaluatedOutputs[node.id to outPort] = value
         log(context, node, "Поле ввода '$fieldId' = $value")
@@ -279,50 +288,53 @@ class NodeGraphExecutor {
 
     private suspend fun execSheetField(context: NodeExecutionContext, node: Node) {
         val fieldId = node.params["fieldId"] ?: return
+        val applicable = isNodeApplicableToCharacter(context, node)
 
-        val setMinPort = node.inputs.find { it.label == "уст.мин" }
-        val hasSetMin = setMinPort != null && context.graph.connections.any {
-            it.toNodeId == node.id && it.toPortId == setMinPort.id
+        if (applicable) {
+            val setMinPort = node.inputs.find { it.label == "уст.мин" }
+            val hasSetMin = setMinPort != null && context.graph.connections.any {
+                it.toNodeId == node.id && it.toPortId == setMinPort.id
+            }
+            if (hasSetMin) {
+                val minVal = resolveInputAsDouble(context, node.id, "уст.мин").toInt()
+                context.onFieldWriteMin(fieldId, minVal)
+                log(context, node, "Поле '$fieldId' мин = $minVal")
+            }
+
+            val setMaxPort = node.inputs.find { it.label == "уст.макс" }
+            val hasSetMax = setMaxPort != null && context.graph.connections.any {
+                it.toNodeId == node.id && it.toPortId == setMaxPort.id
+            }
+            if (hasSetMax) {
+                val maxVal = resolveInputAsDouble(context, node.id, "уст.макс").toInt()
+                context.onFieldWriteMax(fieldId, maxVal)
+                log(context, node, "Поле '$fieldId' макс = $maxVal")
+            }
+
+            val writePort = node.inputs.find { it.label == "запись" }
+            val hasWrite = writePort != null && context.graph.connections.any {
+                it.toNodeId == node.id && it.toPortId == writePort.id
+            }
+            if (hasWrite) {
+                val value = resolveInputAsString(context, node.id, "запись")
+                context.onFieldWrite(fieldId, value)
+                log(context, node, "Поле '$fieldId' = $value (запись)")
+            }
+
+            val readValue = context.onFieldRead(fieldId) ?: ""
+            val readPort = getPortIdByLabel(node.outputs, "чтение")
+            context.evaluatedOutputs[node.id to readPort] = readValue
+
+            val minPort = getPortIdByLabel(node.outputs, "мин")
+            context.onFieldReadMin(fieldId)?.let { context.evaluatedOutputs[node.id to minPort] = it.toDouble() }
+
+            val maxPort = getPortIdByLabel(node.outputs, "макс")
+            context.onFieldReadMax(fieldId)?.let { context.evaluatedOutputs[node.id to maxPort] = it.toDouble() }
+
+            val minStr = context.onFieldReadMin(fieldId)?.toString() ?: "—"
+            val maxStr = context.onFieldReadMax(fieldId)?.toString() ?: "—"
+            log(context, node, "Поле '$fieldId' = ${if (readValue.isEmpty()) "—" else readValue} (мин: $minStr, макс: $maxStr)")
         }
-        if (hasSetMin) {
-            val minVal = resolveInputAsDouble(context, node.id, "уст.мин").toInt()
-            context.onFieldWriteMin(fieldId, minVal)
-            log(context, node, "Поле '$fieldId' мин = $minVal")
-        }
-
-        val setMaxPort = node.inputs.find { it.label == "уст.макс" }
-        val hasSetMax = setMaxPort != null && context.graph.connections.any {
-            it.toNodeId == node.id && it.toPortId == setMaxPort.id
-        }
-        if (hasSetMax) {
-            val maxVal = resolveInputAsDouble(context, node.id, "уст.макс").toInt()
-            context.onFieldWriteMax(fieldId, maxVal)
-            log(context, node, "Поле '$fieldId' макс = $maxVal")
-        }
-
-        val writePort = node.inputs.find { it.label == "запись" }
-        val hasWrite = writePort != null && context.graph.connections.any {
-            it.toNodeId == node.id && it.toPortId == writePort.id
-        }
-        if (hasWrite) {
-            val value = resolveInputAsString(context, node.id, "запись")
-            context.onFieldWrite(fieldId, value)
-            log(context, node, "Поле '$fieldId' = $value (запись)")
-        }
-
-        val readValue = context.onFieldRead(fieldId) ?: ""
-        val readPort = getPortIdByLabel(node.outputs, "чтение")
-        context.evaluatedOutputs[node.id to readPort] = readValue
-
-        val minPort = getPortIdByLabel(node.outputs, "мин")
-        context.onFieldReadMin(fieldId)?.let { context.evaluatedOutputs[node.id to minPort] = it.toDouble() }
-
-        val maxPort = getPortIdByLabel(node.outputs, "макс")
-        context.onFieldReadMax(fieldId)?.let { context.evaluatedOutputs[node.id to maxPort] = it.toDouble() }
-
-        val minStr = context.onFieldReadMin(fieldId)?.toString() ?: "—"
-        val maxStr = context.onFieldReadMax(fieldId)?.toString() ?: "—"
-        log(context, node, "Поле '$fieldId' = ${if (readValue.isEmpty()) "—" else readValue} (мин: $minStr, макс: $maxStr)")
 
         val execPort = node.outputs.find { it.portType == PortType.EXEC }
         if (execPort != null) {
@@ -419,7 +431,9 @@ class NodeGraphExecutor {
 
     private suspend fun execAbilityCheck(context: NodeExecutionContext, node: Node) {
         val stat = node.params["stat"] ?: "str"
-        val statValue = context.onFieldRead(stat)?.toDoubleOrNull() ?: 10.0
+        val statValue = if (isNodeApplicableToCharacter(context, node)) {
+            context.onFieldRead(stat)?.toDoubleOrNull() ?: 10.0
+        } else 10.0
         val modifier = floor((statValue - 10) / 2).toInt()
         val roll = (1..20).random()
         val total = roll + modifier
@@ -461,6 +475,31 @@ class NodeGraphExecutor {
             }
         }
         return total
+    }
+
+    private suspend fun execButton(context: NodeExecutionContext, node: Node) {
+        log(context, node, "Кнопка: ${node.params["label"] ?: "Действие"}")
+        val execPort = node.outputs.find { it.portType == PortType.EXEC } ?: return
+        followExecOutput(context, node.id, execPort.id)
+    }
+
+    suspend fun executeFromNode(context: NodeExecutionContext, nodeId: String) {
+        context.reset()
+        execNodePublic(context, nodeId)
+    }
+
+    private suspend fun execNodePublic(context: NodeExecutionContext, nodeId: String) {
+        executeNode(context, nodeId)
+    }
+
+    suspend fun resolveBooleanInput(context: NodeExecutionContext, nodeId: String, portLabel: String): Boolean {
+        return resolveInputAsBoolean(context, nodeId, portLabel)
+    }
+
+    fun hasInputConnection(context: NodeExecutionContext, nodeId: String, portLabel: String): Boolean {
+        val node = context.graph.nodes.find { it.id == nodeId } ?: return false
+        val port = node.inputs.find { it.label == portLabel } ?: return false
+        return context.graph.connections.any { it.toNodeId == nodeId && it.toPortId == port.id }
     }
 
     private fun log(context: NodeExecutionContext, node: Node, message: String) {

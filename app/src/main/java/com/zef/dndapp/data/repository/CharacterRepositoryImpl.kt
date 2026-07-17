@@ -17,13 +17,22 @@ class CharacterRepositoryImpl(
         get() = File(context.filesDir, "characters").also { it.mkdirs() }
 
     override suspend fun saveCharacter(data: PlayerCharacterData) {
-        val file = File(dir, "${data.playerId}.json")
-        file.writeText(json.encodeToString(data))
+        try {
+            val file = File(dir, "${data.playerId}.json")
+            file.writeText(json.encodeToString(data))
+        } catch (e: Exception) {
+            android.util.Log.e("CharacterRepo", "Failed to save character ${data.playerId}", e)
+        }
     }
 
     override suspend fun getCharacter(playerId: String): PlayerCharacterData? {
-        val file = File(dir, "$playerId.json")
-        return if (file.exists()) json.decodeFromString(file.readText()) else null
+        return try {
+            val file = File(dir, "$playerId.json")
+            if (file.exists()) json.decodeFromString(file.readText()) else null
+        } catch (e: Exception) {
+            android.util.Log.e("CharacterRepo", "Failed to load character $playerId", e)
+            null
+        }
     }
 
     override suspend fun getAllCharacters(): List<PlayerCharacterData> {

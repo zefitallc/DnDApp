@@ -4,16 +4,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.zef.dndapp.domain.model.PlayerCharacterData
 import com.zef.dndapp.domain.model.node.NodeGraph
 import com.zef.dndapp.domain.model.sheet.VariableDef
 import com.zef.dndapp.domain.model.sheet.ValueDefinition
+import com.zef.dndapp.network.ConnectionMode
 import com.zef.dndapp.network.discovery.DiscoveryServer
 import com.zef.dndapp.network.discovery.NetworkUtils
 import com.zef.dndapp.network.message.GameMessage
+import com.zef.dndapp.network.nearby.NearbyServerHelper
 import com.zef.dndapp.network.server.GameServer
 import com.zef.dndapp.viewmodel.MainViewModel
 import kotlinx.serialization.builtins.ListSerializer
@@ -33,64 +38,94 @@ fun MasterScreen(
     onSaveSeedDefinition: ((ValueDefinition) -> Unit)? = null,
     savedGraphs: List<NodeGraph> = emptyList()
 ) {
+    val context = LocalContext.current
+    var connectionMode by remember { mutableStateOf(ConnectionMode.LAN) }
     val ip = remember { NetworkUtils.getLocalIpAddress() }
     var status by remember { mutableStateOf("Запуск сервера...") }
     val server = remember { GameServer() }
     val discoveryServer = remember { DiscoveryServer() }
+    val nearbyServer = remember { NearbyServerHelper(context) }
     var lastMessage by remember { mutableStateOf("Нет сообщений") }
     var players by remember { mutableStateOf<List<String>>(emptyList()) }
     val sessionState by mainViewModel.sessionState.collectAsState()
     val savedSessions by mainViewModel.savedSessions.collectAsState()
+
+    val darkBtnColors = ButtonDefaults.outlinedButtonColors(
+        containerColor = Color.Black.copy(alpha = 0.35f),
+        contentColor = Color.White
+    )
+    val darkBtnShape = RoundedCornerShape(12.dp)
 
     var graphDropdownExpanded by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLoadDialog by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
+    fun broadcastMessage(msg: GameMessage) {
+        when (connectionMode) {
+            ConnectionMode.LAN -> server.broadcast(msg)
+            ConnectionMode.NEARBY -> nearbyServer.broadcast(msg)
+        }
+    }
+
+    fun handleMessage(message: GameMessage) {
+        lastMessage = "${message.sender}: ${message.content}"
+        when (message.type) {
+            "PLAYER_JOIN" -> {
+                if (!players.contains(message.sender)) {
+                    players = players + message.sender
+                }
+                if (definitions.isNotEmpty()) {
+                    val defJson = Json.encodeToString(ListSerializer(ValueDefinition.serializer()), definitions)
+                    broadcastMessage(GameMessage("DEFINITIONS_LIST", "master", defJson))
+                }
+            }
+            "CHARACTER_UPDATE" -> {
+                broadcastMessage(message)
+                mainViewModel.applyCharacterUpdate(message.content)
+            }
+        }
+    }
+
+    LaunchedEffect(connectionMode) {
         mainViewModel.setCharacterUpdateListener { playerId ->
             val data = mainViewModel.sessionState.value.characterData[playerId]
             if (data != null) {
                 val json = Json.encodeToString(PlayerCharacterData.serializer(), data)
-                server.broadcast(GameMessage("CHARACTER_UPDATE", playerId, json))
+                broadcastMessage(GameMessage("CHARACTER_UPDATE", playerId, json))
             }
         }
 
-        server.startServer(
-            onClientConnected = {
-                status = "Игрок подключился!"
-            },
-            onClientDisconnected = {
-                lastMessage = "Игрок отключился"
-            },
-            onMessageReceived = { message ->
-                lastMessage = "${message.sender}: ${message.content}"
-                when (message.type) {
-                    "PLAYER_JOIN" -> {
-                        if (!players.contains(message.sender)) {
-                            players = players + message.sender
-                        }
-                        if (definitions.isNotEmpty()) {
-                            val defJson = Json.encodeToString(ListSerializer(ValueDefinition.serializer()), definitions)
-                            server.broadcast(GameMessage("DEFINITIONS_LIST", "master", defJson))
-                        }
-                    }
-                    "CHARACTER_UPDATE" -> {
-                        server.broadcast(message)
-                        mainViewModel.applyCharacterUpdate(message.content)
-                    }
-                }
+        when (connectionMode) {
+            ConnectionMode.LAN -> {
+                server.startServer(
+                    onClientConnected = { status = "Игрок подключился!" },
+                    onClientDisconnected = { lastMessage = "Игрок отключился" },
+                    onMessageReceived = { handleMessage(it) }
+                )
+                discoveryServer.startBroadcast()
+                status = "Хост на $ip:9999 (LAN)"
             }
-        )
-        discoveryServer.startBroadcast()
-        status = "Хост на $ip:9999"
+            ConnectionMode.NEARBY -> {
+                nearbyServer.onClientConnected = { status = "Игрок подключился!" }
+                nearbyServer.onClientDisconnected = { lastMessage = "Игрок отключился" }
+                nearbyServer.onMessageReceived = { handleMessage(it) }
+                nearbyServer.start()
+                status = "Ожидание подключений (Nearby)..."
+            }
+        }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(connectionMode) {
         onDispose {
             mainViewModel.setCharacterUpdateListener(null)
-            server.stopServer()
-            discoveryServer.stop()
+            when (connectionMode) {
+                ConnectionMode.LAN -> {
+                    server.stopServer()
+                    discoveryServer.stop()
+                }
+                ConnectionMode.NEARBY -> nearbyServer.stop()
+            }
         }
     }
 
@@ -189,7 +224,32 @@ fun MasterScreen(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
+        BackgroundImage()
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = connectionMode == ConnectionMode.LAN,
+                    onClick = { connectionMode = ConnectionMode.LAN },
+                    label = { Text("LAN") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Black.copy(alpha = 0.35f),
+                        labelColor = Color.White
+                    )
+                )
+                FilterChip(
+                    selected = connectionMode == ConnectionMode.NEARBY,
+                    onClick = { connectionMode = ConnectionMode.NEARBY },
+                    label = { Text("Nearby") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Black.copy(alpha = 0.35f),
+                        labelColor = Color.White
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
             Text(status)
             Spacer(modifier = Modifier.height(16.dp))
             Text(lastMessage)
@@ -222,7 +282,7 @@ fun MasterScreen(
             Spacer(modifier = Modifier.height(8.dp))
             Box {
                 val currentGraph = savedGraphs.find { it.id == sessionState.activeGraphId }
-                OutlinedButton(onClick = { graphDropdownExpanded = true }) {
+                OutlinedButton(onClick = { graphDropdownExpanded = true }, colors = darkBtnColors, shape = darkBtnShape) {
                     Text(currentGraph?.name ?: "Выберите граф")
                 }
                 DropdownMenu(
@@ -245,7 +305,7 @@ fun MasterScreen(
             if (sessionState.isGameRunning) {
                 Text("Игра запущена", color = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(onClick = { mainViewModel.stopGame() }) {
+                OutlinedButton(onClick = { mainViewModel.stopGame() }, colors = darkBtnColors, shape = darkBtnShape) {
                     Text("Остановить игру")
                 }
             } else {
@@ -253,7 +313,9 @@ fun MasterScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { mainViewModel.startGame() },
-                    enabled = sessionState.activeGraphId != null
+                    enabled = sessionState.activeGraphId != null,
+                    colors = darkBtnColors,
+                    shape = darkBtnShape
                 ) {
                     Text("Запустить игру")
                 }
@@ -261,14 +323,14 @@ fun MasterScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showSaveDialog = true }) { Text("Сохранить игру") }
-                OutlinedButton(onClick = { showLoadDialog = true }) { Text("Загрузить игру") }
+                OutlinedButton(onClick = { showSaveDialog = true }, colors = darkBtnColors, shape = darkBtnShape) { Text("Сохранить игру") }
+                OutlinedButton(onClick = { showLoadDialog = true }, colors = darkBtnColors, shape = darkBtnShape) { Text("Загрузить игру") }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            OutlinedButton(onClick = onOpenValuesEditor) { Text("Значения") }
+            OutlinedButton(onClick = onOpenValuesEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Значения") }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenNodeEditor) { Text("Механики (ноды)") }
+            OutlinedButton(onClick = onOpenNodeEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Механики (ноды)") }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {
@@ -276,13 +338,15 @@ fun MasterScreen(
                         val playerId = UUID.randomUUID().toString()
                         val def = definitions.firstOrNull() ?: seedDefinition
                         if (definitions.isEmpty()) onSaveSeedDefinition?.invoke(def)
-                        mainViewModel.createCharacterWithId(playerId, def)
+                        mainViewModel.createCharacterWithId(playerId, def, persist = false)
                         onTestCharacterCanvas(playerId)
                     } else {
                         val playerId = UUID.randomUUID().toString()
                         onCreateTestCharacter(seedDefinition, playerId)
                     }
-                }
+                },
+                colors = darkBtnColors,
+                shape = darkBtnShape
             ) { Text("Тест персонажа") }
         }
     }

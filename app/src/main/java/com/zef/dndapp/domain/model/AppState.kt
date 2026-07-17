@@ -1,6 +1,8 @@
 package com.zef.dndapp.domain.model
 
-data class AppState(
+enum class AppThemeMode { LIGHT, DARK, PROGRAMMER }
 
-    val role: UserRole? = null
+data class AppState(
+    val role: UserRole? = null,
+    val themeMode: AppThemeMode = AppThemeMode.PROGRAMMER
 )

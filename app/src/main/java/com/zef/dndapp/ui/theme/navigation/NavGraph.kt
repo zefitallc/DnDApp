@@ -156,10 +156,6 @@ fun NavGraph() {
                     mainViewModel.executeGraphFromStart(g)
                 },
                 characters = characters,
-                onExecuteGraphWithCharacter = { g, playerId ->
-                    mainViewModel.setCurrentGraph(g)
-                    mainViewModel.executeGraphWithCharacter(g, playerId)
-                },
                 debugNodeId = debugNodeId,
                 isDebugging = isDebugging,
                 onDebugStep = { mainViewModel.debugStep() },
@@ -186,6 +182,7 @@ fun NavGraph() {
             val savedDefs by valueEditorViewModel.definitions.collectAsState()
             val sessionState by mainViewModel.sessionState.collectAsState()
             val playerData = sessionState.characterData[playerId]
+            val currentGraph by mainViewModel.currentGraph.collectAsState()
 
             val definition = viewingDefinition?.takeIf { it.id == defId }
                 ?: savedDefs.find { it.id == defId }
@@ -193,13 +190,29 @@ fun NavGraph() {
 
             if (definition.id.isEmpty()) return@composable
 
+            val buttonDefs = remember(currentGraph, playerId) {
+                currentGraph?.let { graph ->
+                    graph.nodes.filter { it.type == com.zef.dndapp.domain.model.node.NodeType.BUTTON }.map { node ->
+                        com.zef.dndapp.ui.theme.screens.editor.ButtonDef(
+                            nodeId = node.id,
+                            label = node.params["label"] ?: "Действие",
+                            enabled = true,
+                            onClick = {
+                                mainViewModel.executeButtonClick(graph, node.id, playerId)
+                            }
+                        )
+                    }
+                } ?: emptyList()
+            }
+
             SheetViewerScreen(
                 definition = definition,
                 values = playerData?.fieldValues ?: emptyMap(),
                 onValueChange = { fieldId, value ->
                     mainViewModel.updateCharacterField(playerId, defId, fieldId, value)
                 },
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                buttons = buttonDefs
             )
         }
 

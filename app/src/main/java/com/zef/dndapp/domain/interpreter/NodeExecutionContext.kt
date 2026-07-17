@@ -20,7 +20,8 @@ class NodeExecutionContext(
     val onFieldWriteMax: (fieldId: String, value: Int) -> Unit = { _, _ -> },
     val onLog: (ExecutionLog) -> Unit = {},
     val onNodeExecuted: (nodeId: String) -> Unit = {},
-    var onBeforeNodeExecution: (suspend (nodeId: String) -> DebugCommand)? = null
+    var onBeforeNodeExecution: (suspend (nodeId: String) -> DebugCommand)? = null,
+    val targetPlayerId: String? = null
 ) {
     internal val variables = mutableMapOf<String, String>()
     internal val evaluatedOutputs = mutableMapOf<Pair<String, String>, Any?>()

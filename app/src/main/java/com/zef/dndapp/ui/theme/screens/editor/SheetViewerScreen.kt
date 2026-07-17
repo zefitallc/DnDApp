@@ -14,13 +14,21 @@ import androidx.compose.ui.unit.dp
 import com.zef.dndapp.domain.model.sheet.VariableDef
 import com.zef.dndapp.domain.model.sheet.ValueDefinition
 
+data class ButtonDef(
+    val nodeId: String,
+    val label: String,
+    val enabled: Boolean,
+    val onClick: () -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SheetViewerScreen(
     definition: ValueDefinition,
     values: Map<String, String>,
     onValueChange: (fieldId: String, value: String) -> Unit,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    buttons: List<ButtonDef> = emptyList()
 ) {
     Scaffold(
         topBar = {
@@ -48,6 +56,28 @@ fun SheetViewerScreen(
                     onValueChange = { onValueChange(variable.id, it) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (buttons.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(24.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Действия",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                buttons.forEach { button ->
+                    Button(
+                        onClick = button.onClick,
+                        enabled = button.enabled,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(button.label)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
             }
         }
     }

@@ -62,7 +62,6 @@ fun NodeEditorScreen(
     executionLog: List<ExecutionLog> = emptyList(),
     onExecuteGraph: (NodeGraph) -> Unit = {},
     characters: List<Pair<String, String>> = emptyList(),
-    onExecuteGraphWithCharacter: (NodeGraph, String) -> Unit = { _, _ -> },
     debugNodeId: String? = null,
     isDebugging: Boolean = false,
     onDebugStep: () -> Unit = {},
@@ -95,8 +94,6 @@ fun NodeEditorScreen(
 
     var showAddMenu by remember { mutableStateOf(false) }
     var showGraphList by remember { mutableStateOf(false) }
-    var selectedCharacterId by remember { mutableStateOf<String?>(null) }
-    var showCharacterPicker by remember { mutableStateOf(false) }
     var showHelpForNode by remember { mutableStateOf<NodeType?>(null) }
     var canvasOffset by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableStateOf(1f) }
@@ -195,10 +192,7 @@ fun NodeEditorScreen(
 
                     FilterChip(
                         selected = false,
-                        onClick = {
-                            val selId = selectedCharacterId
-                            if (selId != null) onDebugGraph(graph) else onDebugGraph(graph)
-                        },
+                        onClick = { onDebugGraph(graph) },
                         label = { Text("🐞 Debug", fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = Color(0xFF1B5E20)
@@ -243,41 +237,10 @@ fun NodeEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalButton(
-                    onClick = {
-                        val selId = selectedCharacterId
-                        if (selId != null) onExecuteGraphWithCharacter(graph, selId) else onExecuteGraph(graph)
-                    },
+                    onClick = { onExecuteGraph(graph) },
                     modifier = Modifier.height(36.dp)
                 ) {
                     Text("▶ Run", fontSize = 14.sp)
-                }
-
-                if (characters.isNotEmpty()) {
-                    Box {
-                        FilledTonalButton(
-                            onClick = { showCharacterPicker = true },
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            val label = characters.find { it.first == selectedCharacterId }?.second ?: "Персонаж"
-                            Text(label, fontSize = 12.sp, maxLines = 1)
-                        }
-                        DropdownMenu(
-                            expanded = showCharacterPicker,
-                            onDismissRequest = { showCharacterPicker = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("(без персонажа)", fontWeight = if (selectedCharacterId == null) FontWeight.Bold else FontWeight.Normal) },
-                                onClick = { selectedCharacterId = null; showCharacterPicker = false }
-                            )
-                            HorizontalDivider()
-                            characters.forEach { (id, name) ->
-                                DropdownMenuItem(
-                                    text = { Text(name, fontWeight = if (id == selectedCharacterId) FontWeight.Bold else FontWeight.Normal) },
-                                    onClick = { selectedCharacterId = id; showCharacterPicker = false }
-                                )
-                            }
-                        }
-                    }
                 }
 
                 Box {
@@ -567,7 +530,7 @@ fun NodeEditorScreen(
                         val inIdx = toNode.inputs.indexOfFirst { it.id == conn.toPortId }
                         if (outIdx >= 0 && inIdx >= 0) {
                             val x1 = canvasOffset.x + fromNode.x + nodeW - portOffsetX
-                            val y1 = canvasOffset.y + fromNode.y + headerH + portH / 2 + outIdx * portH
+                            val y1 = canvasOffset.y + fromNode.y + headerH + portH * fromNode.inputs.size + portH / 2 + outIdx * portH
                             val x2 = canvasOffset.x + toNode.x + portOffsetX
                             val y2 = canvasOffset.y + toNode.y + headerH + portH / 2 + inIdx * portH
 
@@ -977,6 +940,32 @@ fun NodeEditorScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
+                                Text(
+                                    "Персонаж:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val currentCharId = node.params["characterId"] ?: "all"
+                                val options = buildList {
+                                    add("all" to "Все")
+                                    addAll(characters.map { it.first to it.second })
+                                }
+                                options.forEach { (id, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                label,
+                                                fontWeight = if (currentCharId == id) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (currentCharId == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.updateNodeParam(nodeId, "characterId", id)
+                                            contextMenuNodeId = null
+                                        }
+                                    )
+                                }
                                 HorizontalDivider()
                             }
 
@@ -1204,6 +1193,27 @@ fun NodeEditorScreen(
                                 HorizontalDivider()
                             }
 
+                            if (node.type == NodeType.BUTTON) {
+                                Text(
+                                    "Надпись на кнопке:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = node.params["label"] ?: "Действие",
+                                        onValueChange = { viewModel.updateNodeParam(nodeId, "label", it) },
+                                        label = { Text("Текст") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+
                             if (node.type == NodeType.ABILITY_CHECK) {
                                 Text(
                                     "Характеристика:",
@@ -1337,6 +1347,7 @@ private fun nodeHelpTitle(type: NodeType): String = when (type) {
     NodeType.CONCAT -> "Конкатенация — как работает"
     NodeType.TABLE_LOOKUP -> "Поиск по таблице — как работает"
     NodeType.ABILITY_CHECK -> "Проверка характеристики — как работает"
+    NodeType.BUTTON -> "Кнопка — как работает"
 }
 
 private fun nodeHelpBody(type: NodeType): String = when (type) {
@@ -1923,6 +1934,35 @@ private fun nodeHelpBody(type: NodeType): String = when (type) {
         ADVANTAGE → MATH(результат + модификатор от MODIFIER(INPUT_FIELD(«cha»)))
         → COMPARE(>= DC) → CONDITION → да/нет
         (Или используйте ABILITY_CHECK(cha) для простого случая)
+    """.trimIndent()
+
+    NodeType.BUTTON -> """
+        Добавляет кнопку в лист персонажа под виджетами.
+        Кнопка запускает цепочку действий при нажатии игроком.
+
+        Входы:
+        • вход (exec) — для прохода сквозь нод (если нужно)
+        • условие (bool) — условие видимости/активации кнопки.
+          Если порт никуда не подключён — кнопка всегда активна.
+          Если подключён — кнопка активна только когда условие = true.
+
+        Выходы:
+        • нажата (exec) — срабатывает, когда игрок нажал кнопку
+          (и условие выполнено)
+
+        В контекстном меню можно изменить текст кнопки (параметр «label»).
+
+        Пример 1 — простая кнопка лечения:
+        BUTTON(«Лечение») нажата → SHEET_FIELD(«hp») запись = HP + 10
+
+        Пример 2 — кнопка с условием (трата EXP):
+        COMPARE(EXP >= 10) → условие → BUTTON(«Повысить уровень»)
+        нажата → VARIABLE_SET(exp = exp - 10) → SHEET_FIELD(«уровень») запись = уровень + 1
+
+        Пример 3 — покупка, если хватает денег:
+        COMPARE(gold >= 50) → условие → BUTTON(«Купить меч»)
+        нажата → SHEET_FIELD(«gold») запись = gold - 50
+        → SHEET_FIELD(«inventory») запись = «меч»
     """.trimIndent()
 }
 

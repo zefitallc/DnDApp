@@ -12,16 +12,14 @@ fun ModeSelectScreen(
     onMasterClick: () -> Unit,
     onPlayerClick: () -> Unit
 ) {
-
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-
+        BackgroundImage()
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-
             Text(
                 text = "Твоя роль:",
                 style = MaterialTheme.typography.headlineMedium

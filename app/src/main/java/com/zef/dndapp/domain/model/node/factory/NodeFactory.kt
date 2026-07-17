@@ -172,6 +172,13 @@ object NodeFactory {
                 NodePort(uuid(), "провал", PortType.EXEC, PortDirection.OUTPUT),
                 NodePort(uuid(), "бросок", PortType.NUMBER, PortDirection.OUTPUT)
             )
+
+            NodeType.BUTTON -> listOf(
+                NodePort(uuid(), "вход", PortType.EXEC, PortDirection.INPUT),
+                NodePort(uuid(), "условие", PortType.BOOL, PortDirection.INPUT)
+            ) to listOf(
+                NodePort(uuid(), "нажата", PortType.EXEC, PortDirection.OUTPUT)
+            )
         }
     }
 
@@ -208,6 +215,7 @@ object NodeFactory {
             NodeType.CONCAT -> mapOf("separator" to " ")
             NodeType.TABLE_LOOKUP -> mapOf("table" to """{"0":"значение"}""")
             NodeType.ABILITY_CHECK -> mapOf("stat" to "str")
+            NodeType.BUTTON -> mapOf("label" to "Действие")
             else -> emptyMap()
         }
     }

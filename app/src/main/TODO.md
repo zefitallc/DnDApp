@@ -19,7 +19,7 @@ com.zef.dndapp/
 │   │   │   └── VariableDef.kt        — Переменная внутри определения
 │   │   └── node/
 │   │       ├── Node.kt               — Узел графа
-│   │       ├── NodeType.kt           — 22 типа узлов
+│   │       ├── NodeType.kt           — 23 типа узлов
 │   │       ├── NodePort.kt           — Порт узла
 │   │       ├── NodeConnection.kt     — Связь между портами
 │   │       ├── NodeGraph.kt          — Граф = nodes + connections
@@ -28,10 +28,10 @@ com.zef.dndapp/
 │   │       └── factory/
 │   │           └── NodeFactory.kt    — Создание узлов с портами/параметрами
 │   ├── interpreter/
-│   │   ├── NodeExecutionContext.kt   — Контекст выполнения (+ debugMode, onBeforeNodeExecution)
+│   │   ├── NodeExecutionContext.kt   — Контекст выполнения (+ debugMode, onBeforeNodeExecution, targetPlayerId)
 │   │   ├── DebugCommand.kt           — STEP / CONTINUE / STOP
 │   │   ├── ExecutionLog.kt           — Лог выполнения ноды
-│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (22 типа нод)
+│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (23 типа нод, per-node characterId)
 │   └── repository/
 │       ├── ValueRepository.kt        — Интерфейс для определений значений
 │       ├── NodeRepository.kt         — Интерфейс для графов
@@ -69,6 +69,7 @@ com.zef.dndapp/
 │               ├── VariableEditDialog.kt             — Диалог редактирования переменной
 │               └── CharacterCanvasScreen.kt          — Obsidian-подобный canvas листа
 └── network/
+    ├── ConnectionMode.kt                — LAN / NEARBY
     ├── server/
     │   └── GameServer.kt    — TCP сервер (порт 9999)
     ├── client/
@@ -82,6 +83,9 @@ com.zef.dndapp/
     │   ├── DiscoveryServer.kt — UDP broadcast отправитель (порт 8888)
     │   ├── DiscoveryClient.kt — UDP broadcast слушатель
     │   └── NetworkUtils.kt
+    ├── nearby/
+    │   ├── NearbyServerHelper.kt     — Nearby Connections (master, P2P_STAR)
+    │   └── NearbyClientHelper.kt     — Nearby Connections (player, discovery)
     └── model/
         └── ConnectionInfo.kt
 ```
@@ -146,7 +150,8 @@ com.zef.dndapp/
 | CONCAT | Конкатенация строк A + B с разделителем |
 | TABLE_LOOKUP | Поиск ключа в JSON-таблице |
 | ABILITY_CHECK | Проверка характеристики: d20 + модификатор vs DC, ветки "успех"/"провал" |
-
+| BUTTON | Кнопка в листе персонажа: условие (BOOL-вход) → EXEC-выход при нажатии |
+ 
 #### 1.3 Интеграция (`MainViewModel.kt`)
 - `currentGraph` — хранит текущий граф
 - `executionLog` — StateFlow<List<ExecutionLog>> для UI
@@ -269,24 +274,100 @@ com.zef.dndapp/
 - Ветка: `test`
 - SSH-аутентификация (без токенов в проекте)
 
+### 10. Per-node привязка к персонажу
+
+#### 10.1 Убран выбор персонажа из тулбара редактора
+- Кнопка "Персонаж" удалена из строки с Run / Графы / +Нод
+- Run теперь просто запускает граф через `onExecuteGraph(graph)`
+
+#### 10.2 SHEET_FIELD — выбор персонажа в контекстном меню
+- В диалоге настройки ноды SHEET_FIELD добавлен выбор "Персонаж:"
+- Опции: «Все» (по умолчанию) + список доступных игроков
+- Выбор сохраняется в `node.params["characterId"]`
+
+#### 10.3 NodeExecutionContext — targetPlayerId
+- Добавлено поле `targetPlayerId: String?` для идентификации текущего персонажа выполнения
+
+#### 10.4 NodeGraphExecutor — проверка per-node characterId
+- Метод `isNodeApplicableToCharacter(context, node)` проверяет `params["characterId"]`
+- Если `characterId` выставлен на конкретного игрока, а выполнение идёт для другого — нода пропускает чтение/запись полей (exec-цепочка продолжается)
+- Проверка добавлена в SHEET_FIELD, INPUT_FIELD, ABILITY_CHECK
+
+#### 10.5 Game mode — выполнение для всех персонажей
+- `startGame()` — запускает граф последовательно для каждого персонажа
+- `triggerGameEvents()` — выполняет EVENT-ноды для каждого персонажа
+- Каждый получает отдельный `NodeExecutionContext` со своим `targetPlayerId`
+
+### 11. BUTTON — кнопка в листе персонажа
+
+#### 11.1 Новый тип ноды
+- `NodeType.BUTTON` — добавляет кнопку под виджетами в SheetViewerScreen
+- Порты: EXEC «вход», BOOL «условие» → EXEC «нажата»
+- Параметр `label` — текст кнопки (редактируется в контекстном меню редактора)
+
+#### 11.2 Выполнение
+- `NodeGraphExecutor.execButton()` — при получении EXEC-сигнала, если условие = true (или не подключено), проход на EXEC-выход
+- `MainViewModel.executeButtonClick()` — проверяет условие, запускает цепочку от выхода «нажата» (с targetPlayerId для привязки к персонажу)
+
+#### 11.3 UI (SheetViewerScreen.kt)
+- `ButtonDef` data class (id, label)
+- Блок «Действия» под полями персонажа с кнопками
+- `NavGraph.kt` собирает BUTTON-ноды из `currentGraph`
+
+### 12. Google Nearby Connections — альтернатива TCP/UDP
+
+#### 12.1 Архитектура
+- `ConnectionMode` — enum LAN / NEARBY, выбор через FilterChip в MasterScreen и PlayerScreen
+- При смене режима сервер/клиент перезапускается
+
+#### 12.2 NearbyServerHelper (Master)
+- `startAdvertising()` — рекламирует себя как эндпоинт (P2P_STAR)
+- `stopAdvertising()` — остановка
+- `acceptConnection()` — при входящем соединении принимает + запускает приём сообщений
+
+#### 12.3 NearbyClientHelper (Player)
+- `startDiscovery()` — ищет сервер
+- `sendMessage()` — отправка JSON (весь старый протокол поверх Nearby)
+- `disconnect()` — отключение
+
+#### 12.4 Интеграция
+- `MasterScreen.kt` — FilterChip для выбора режима, `rememberLauncherForActivityResult` для Location-пермишенов
+- `PlayerScreen.kt` — FilterChip для выбора режима, автоподключение
+- Пермишены: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` (Android 12+), `ACCESS_FINE_LOCATION` (Android 11-)
+- Зависимость: `com.google.android.gms:play-services-nearby:19.3.0`
+
 ---
 
 ## ❌ ЧТО ОСТАЛОСЬ (по приоритетам)
 
-### 🔴 Приоритет 1: UI редактора механик — завершение
+### 🔴 Приоритет 1: Закрепление виджетов + покраска
 
-#### [ ] Протестировать лэйаут на устройстве / эмуляторе
-- Проверить, что контент не уезжает вниз
-- Проверить, что LogPanel виден и корректен
-- Проверить режимы PAN / DRAG / CONNECT
+#### [ ] Закрепление виджетов через контекстное меню
+- При закреплении виджет не перетаскивается при перемещении экрана
+- Контекстное меню вызывается долгим тапом
 
-### 🟠 Приоритет 2: Master — управление игрой
+#### [ ] Покраска виджета (9 цветов)
+- В контекстном меню вкладка покраски
+- 9 цветов на выбор
+- Цвет текста автоматически инвертируется (жёлтый ↔ фиолетовый, чёрный ↔ белый и т.д.)
+
+### 🟠 Приоритет 2: Свой язык программирования (ЯП)
+
+#### [ ] Разработка собственного ЯП (синтаксис ~ Python)
+- Простота и синтаксис как у Python
+- Работает как отдельно от нод, так и совместно с ними
+- Мастер выбирает режим: ноды + ЯП | только ноды | только ЯП
+
+#### [ ] Создание нод через свой ЯП
+- Возможность описывать и создавать ноды средствами нового языка
+
+### 🟡 Приоритет 3: Master — управление игрой
 
 #### [ ] Просмотр листов игроков мастером
 - **Экран**: модальное окно в MasterScreen
 - **Отображать**: список игроков → выбрать → CharacterCanvasScreen (read-only или editable)
 
-### 🟡 Приоритет 3: Локации
+### 🟢 Приоритет 4: Локации
 
 #### [ ] Система локаций
 - **Модель**: `Location.kt` (id, name, backgroundImage?, mechanics[], npcs[], players[], items[])
@@ -295,7 +376,7 @@ com.zef.dndapp/
 - **Привязка**: к локации можно привязать механики (NodeGraph), NPC, персонажей, предметы
 - **Карта**: отображение под листом персонажа в PlayerMode (затемнённая)
 
-### 🟢 Приоритет 4: NPC, предметы, инвентарь
+### 🔵 Приоритет 5: NPC, предметы, инвентарь
 
 #### [ ] Шаблоны NPC
 - **Модель**: NpcTemplate (id, name, stats[], skills[], ...)
@@ -310,7 +391,7 @@ com.zef.dndapp/
 - **Кнопка**: "Инвентарь" в нижней панели PlayerMode
 - **Функция**: список предметов, экипировка, использование
 
-### 🔵 Приоритет 5: Окна игрока
+### 🟣 Приоритет 6: Окна игрока
 
 #### [ ] Нижняя панель навигации (PlayerMode)
 - **Компонент**: BottomNavigationBar с кнопками:
@@ -326,7 +407,7 @@ com.zef.dndapp/
 - **Экран**: `WeaponsScreen.kt`
 - **Функция**: список оружия, кнопка атаки (бросок дайса + модификатор)
 
-### ⚪ Приоритет 6: Улучшения
+### ⚪ Приоритет 7: Улучшения
 
 #### [ ] Режим броска дайса RealLife
 - В `приложение.md`: "можно будет выбирать между виртуальным и RealLife"
@@ -360,12 +441,15 @@ Run → MainViewModel.executeGraphFromStart(graph)
 ```
 Мастер → Старт игры → MainViewModel.startGame()
   → загружает активный граф из NodeRepository
-  → NodeGraphExecutor.executeFromStart(context)
+  → для каждого персонажа:
+    → NodeGraphExecutor.executeFromStart(context with targetPlayerId)
   → MechanicsService (Foreground Service)
 Любое изменение поля персонажа → triggerGameEvents(fieldId, value)
   → загружает активный граф
   → ищет EVENT-ноды с совпадающим fieldId
-  → NodeGraphExecutor.executeFromEvent(context, eventNodeId, value)
+  → для каждого персонажа:
+    → NodeGraphExecutor.executeFromEvent(context with targetPlayerId, eventNodeId, value)
+  → внутри executor: isNodeApplicableToCharacter() проверяет node.params["characterId"]
 ```
 
 ### Как добавить новый тип ноды
@@ -373,38 +457,43 @@ Run → MainViewModel.executeGraphFromStart(graph)
 2. Добавить порты и параметры по умолчанию в `NodeFactory.kt`
 3. Реализовать логику в `NodeGraphExecutor.kt` (добавить case в when)
 4. Если нужно UI для настройки — добавить секцию в `NodeEditorScreen.kt` (контекстное меню)
+5. Если нода отображается в листе персонажа — добавить рендер в `SheetViewerScreen.kt` и разбор нод в `NavGraph.kt`
 
 ### Где лежат ключевые файлы
 
-| Файл | Путь |
-|---|---|
-| Главная активность | `MainActivity.kt` |
-| Навигация | `ui/theme/navigation/NavGraph.kt` |
-| Модели нод | `domain/model/node/*.kt` |
-| Фабрика нод | `domain/model/node/factory/NodeFactory.kt` |
-| Редактор графа | `ui/theme/screens/editor/NodeEditorScreen.kt` |
-| Исполнитель графа | `domain/interpreter/NodeGraphExecutor.kt` |
-| Контекст выполнения | `domain/interpreter/NodeExecutionContext.kt` |
-| ViewModel редактора | `viewmodel/NodeEditorViewModel.kt` |
-| Main ViewModel | `viewmodel/MainViewModel.kt` |
-| Foreground Service | `service/MechanicsService.kt` |
-| Определения значений | `domain/model/sheet/ValueDefinition.kt` |
-| Редактор значений | `ui/theme/screens/editor/ValueEditorScreen.kt` |
-| Просмотр листа | `ui/theme/screens/editor/SheetViewerScreen.kt` |
-| Canvas листа | `ui/theme/screens/editor/CharacterCanvasScreen.kt` |
-| ViewModel значений | `viewmodel/ValueEditorViewModel.kt` |
-| Репозиторий значений | `data/repository/ValueRepositoryImpl.kt` |
-| Репозиторий графов | `data/repository/NodeRepositoryImpl.kt` |
+| Файл                   | Путь |
+|------------------------|---|
+| Главная активность     | `MainActivity.kt` |
+| Навигация              | `ui/theme/navigation/NavGraph.kt` |
+| Модели нод             | `domain/model/node/*.kt` |
+| Фабрика нод            | `domain/model/node/factory/NodeFactory.kt` |
+| Редактор графа         | `ui/theme/screens/editor/NodeEditorScreen.kt` |
+| Исполнитель графа      | `domain/interpreter/NodeGraphExecutor.kt` |
+| Контекст выполнения    | `domain/interpreter/NodeExecutionContext.kt` |
+| ViewModel редактора    | `viewmodel/NodeEditorViewModel.kt` |
+| Main ViewModel         | `viewmodel/MainViewModel.kt` |
+| Foreground Service     | `service/MechanicsService.kt` |
+| Опрещзделения значений | `domain/model/sheet/ValueDefinition.kt` |
+| Редактор значений      | `ui/theme/screens/editor/ValueEditorScreen.kt` |
+| Просмотр листа         | `ui/theme/screens/editor/SheetViewerScreen.kt` |
+| Canvas листа           | `ui/theme/screens/editor/CharacterCanvasScreen.kt` |
+| ViewModel значений     | `viewmodel/ValueEditorViewModel.kt` |
+| Репозиторий значений   | `data/repository/ValueRepositoryImpl.kt` |
+| Репозиторий графов     | `data/repository/NodeRepositoryImpl.kt` |
 | Репозиторий персонажей | `data/repository/CharacterRepositoryImpl.kt` |
-| Репозиторий снэпшотов | `data/repository/SessionRepositoryImpl.kt` |
-| Master экран | `ui/theme/screens/MasterScreen.kt` |
-| Player экран | `ui/theme/screens/PlayerScreen.kt` |
-| Сервер | `network/server/GameServer.kt` |
-| Клиент | `network/client/GameClient.kt` |
-| Этот файл | **TODO.md** |
+| Репозиторий снэпшотов  | `data/repository/SessionRepositoryImpl.kt` |
+| Master экран           | `ui/theme/screens/MasterScreen.kt` |
+| Player экран           | `ui/theme/screens/PlayerScreen.kt` |
+| Режим сети             | `network/ConnectionMode.kt` |
+| Nearby-сервер          | `network/nearby/NearbyServerHelper.kt` |
+| Nearby-клиент          | `network/nearby/NearbyClientHelper.kt` |
+| Сервер (TCP)           | `network/server/GameServer.kt` |
+| Клиент (TCP)           | `network/client/GameClient.kt` |
+| Этот файл              | **TODO.md** |
 
 ### Команда сборки
 ```bash
 cd C:\Users\bogov\AndroidStudioProjects\DnDApp
 .\gradlew.bat assembleDebug
 ```
+с

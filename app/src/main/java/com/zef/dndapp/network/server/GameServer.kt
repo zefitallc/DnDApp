@@ -38,7 +38,9 @@ class GameServer(
                     try {
                         val client = serverSocket!!.accept()
                         val writer = PrintWriter(client.getOutputStream(), true)
-                        clients.add(ClientConnection(client, writer))
+                        synchronized(clients) {
+                            clients.add(ClientConnection(client, writer))
+                        }
                         onClientConnected(client)
                         listenToClient(client, onClientDisconnected, onMessageReceived)
                     } catch (_: SocketTimeoutException) {

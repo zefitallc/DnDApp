@@ -2,6 +2,7 @@ package com.zef.dndapp.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zef.dndapp.data.repository.CharacterRepositoryImpl
@@ -60,6 +61,8 @@ class MainViewModel(
 
     private val executor = NodeGraphExecutor()
 
+    private val transientCharacterIds = mutableSetOf<String>()
+
     private var onCharacterUpdateSend: ((String) -> Unit)? = null
 
     private var gameJob: Job? = null
@@ -71,14 +74,24 @@ class MainViewModel(
     fun applyCharacterUpdate(jsonContent: String) {
         try {
             val data = Json.decodeFromString<PlayerCharacterData>(jsonContent)
-            _sessionState.value = _sessionState.value.copy(
-                characterData = _sessionState.value.characterData + (data.playerId to data)
+            val current = _sessionState.value
+            val isMaster = _appState.value.role == UserRole.MASTER
+            if (!isMaster && !current.characterData.containsKey(data.playerId)) {
+                Log.w("MainViewModel", "Ignored CHARACTER_UPDATE for unknown player ${data.playerId}")
+                return
+            }
+            val hasPlayer = current.players.any { it.id == data.playerId }
+            _sessionState.value = current.copy(
+                players = if (isMaster && !hasPlayer) current.players + Player(id = data.playerId, name = data.fieldValues["имя"] ?: data.fieldValues["name"] ?: "Игрок") else current.players,
+                characterData = current.characterData + (data.playerId to data)
             )
             saveCharacter(data.playerId)
             for ((fieldId, value) in data.fieldValues) {
                 triggerGameEvents(fieldId, value)
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "applyCharacterUpdate failed", e)
+        }
     }
 
     init {
@@ -90,14 +103,20 @@ class MainViewModel(
         viewModelScope.launch {
             val chars = characterRepository.getAllCharacters()
             val dataMap = chars.associateBy { it.playerId }
-            _sessionState.value = _sessionState.value.copy(characterData = dataMap)
+            val players = chars.map { Player(id = it.playerId, name = it.fieldValues["имя"] ?: it.fieldValues["name"] ?: "Персонаж") }
+            _sessionState.value = _sessionState.value.copy(characterData = dataMap, players = players)
         }
     }
 
     private fun saveCharacter(playerId: String) {
+        if (playerId in transientCharacterIds) return
         val data = _sessionState.value.characterData[playerId] ?: return
-        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-            characterRepository.saveCharacter(data)
+        viewModelScope.launch {
+            try {
+                characterRepository.saveCharacter(data)
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to save character $playerId", e)
+            }
         }
     }
 
@@ -105,7 +124,7 @@ class MainViewModel(
         _appState.value = _appState.value.copy(role = role)
     }
 
-    fun createCharacterWithId(playerId: String, definition: ValueDefinition, playerName: String = "Персонаж"): PlayerCharacterData {
+    fun createCharacterWithId(playerId: String, definition: ValueDefinition, playerName: String = "Персонаж", persist: Boolean = true): PlayerCharacterData {
         val defaults = definition.variables.associate { it.id to it.defaultValue }
         val mins = definition.variables.mapNotNull { v -> v.min.toIntOrNull()?.let { v.id to it } } .toMap()
         val maxs = definition.variables.mapNotNull { v -> v.max.toIntOrNull()?.let { v.id to it } } .toMap()
@@ -117,11 +136,12 @@ class MainViewModel(
             fieldMax = maxs
         )
         val player = Player(id = playerId, name = playerName)
-        _sessionState.value = _sessionState.value.copy(
-            players = _sessionState.value.players + player,
-            characterData = _sessionState.value.characterData + (playerId to data)
+        val current = _sessionState.value
+        _sessionState.value = current.copy(
+            players = if (current.players.none { it.id == playerId }) current.players + player else current.players,
+            characterData = current.characterData + (playerId to data)
         )
-        saveCharacter(playerId)
+        if (persist) saveCharacter(playerId) else transientCharacterIds.add(playerId)
         return data
     }
 
@@ -138,9 +158,10 @@ class MainViewModel(
             fieldMax = maxs
         )
         val player = Player(id = playerId, name = playerName)
-        _sessionState.value = _sessionState.value.copy(
-            players = _sessionState.value.players + player,
-            characterData = _sessionState.value.characterData + (playerId to data)
+        val current = _sessionState.value
+        _sessionState.value = current.copy(
+            players = if (current.players.none { it.id == playerId }) current.players + player else current.players,
+            characterData = current.characterData + (playerId to data)
         )
         saveCharacter(playerId)
         return data
@@ -253,6 +274,34 @@ class MainViewModel(
         onCharacterUpdateSend?.invoke(playerId)
     }
 
+    fun togglePinPlacedField(playerId: String, variableId: String) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newFields = playerData.placedFields.map {
+            if (it.variableId == variableId) it.copy(isPinned = !it.isPinned) else it
+        }
+        val newData = playerData.copy(placedFields = newFields)
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
+    fun setPlacedFieldColor(playerId: String, variableId: String, colorIndex: Int) {
+        val currentData = _sessionState.value.characterData
+        val playerData = currentData[playerId] ?: return
+        val newFields = playerData.placedFields.map {
+            if (it.variableId == variableId) it.copy(colorIndex = colorIndex) else it
+        }
+        val newData = playerData.copy(placedFields = newFields)
+        _sessionState.value = _sessionState.value.copy(
+            characterData = currentData + (playerId to newData)
+        )
+        saveCharacter(playerId)
+        onCharacterUpdateSend?.invoke(playerId)
+    }
+
     fun getAllCharacters(): List<PlayerCharacterData> {
         return _sessionState.value.characterData.values.toList()
     }
@@ -263,8 +312,12 @@ class MainViewModel(
             players = current.players.filter { it.id != playerId },
             characterData = current.characterData - playerId
         )
-        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-            characterRepository.deleteCharacter(playerId)
+        viewModelScope.launch {
+            try {
+                characterRepository.deleteCharacter(playerId)
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to delete character $playerId", e)
+            }
         }
     }
 
@@ -397,13 +450,20 @@ class MainViewModel(
 
     fun startGame() {
         val graphId = _sessionState.value.activeGraphId ?: return
-        viewModelScope.launch {
+        gameJob?.cancel()
+        gameJob = viewModelScope.launch {
             val graph = nodeRepository.getGraph(graphId) ?: return@launch
             _sessionState.value = _sessionState.value.copy(isGameRunning = true)
             _executionLog.value = emptyList()
-            val context = createContext(graph)
-            gameJob = viewModelScope.launch {
+            val allData = _sessionState.value.characterData
+            if (allData.isEmpty()) {
+                val context = createContext(graph, null)
                 executor.executeFromStart(context)
+            } else {
+                for ((playerId, _) in allData) {
+                    val context = createContext(graph, playerId)
+                    executor.executeFromStart(context)
+                }
             }
             val ctx = getApplication<Application>()
             val intent = Intent(ctx, MechanicsService::class.java)
@@ -420,6 +480,19 @@ class MainViewModel(
         ctx.stopService(intent)
     }
 
+    fun executeButtonClick(graph: NodeGraph, buttonNodeId: String, playerId: String? = null) {
+        viewModelScope.launch {
+            val context = createContext(graph, playerId)
+            val hasCondition = executor.hasInputConnection(context, buttonNodeId, "условие")
+            val conditionMet = !hasCondition || executor.resolveBooleanInput(context, buttonNodeId, "условие")
+            if (conditionMet) {
+                executor.executeFromNode(context, buttonNodeId)
+            } else {
+                context.onLog(ExecutionLog(nodeId = buttonNodeId, nodeLabel = "Кнопка", message = "❌ Условие не выполнено"))
+            }
+        }
+    }
+
     private fun createContext(graph: NodeGraph, specificPlayerId: String? = null): NodeExecutionContext {
         val playerData = specificPlayerId?.let { pid ->
             _sessionState.value.characterData[pid]
@@ -428,6 +501,7 @@ class MainViewModel(
         val playerId = playerData?.playerId
         return NodeExecutionContext(
             graph = graph,
+            targetPlayerId = specificPlayerId,
             onFieldRead = { fieldId ->
                 playerId?.let { pid ->
                     _sessionState.value.characterData[pid]?.fieldValues?.get(fieldId)
@@ -491,9 +565,17 @@ class MainViewModel(
             val eventNodes = graph.nodes.filter {
                 it.type == NodeType.EVENT && it.params["fieldId"] == fieldId
             }
+            val allData = _sessionState.value.characterData
             for (eventNode in eventNodes) {
-                val context = createContext(graph)
-                executor.executeFromEvent(context, eventNode.id, value)
+                if (allData.isEmpty()) {
+                    val context = createContext(graph)
+                    executor.executeFromEvent(context, eventNode.id, value)
+                } else {
+                    for ((playerId, _) in allData) {
+                        val context = createContext(graph, playerId)
+                        executor.executeFromEvent(context, eventNode.id, value)
+                    }
+                }
             }
         }
     }
