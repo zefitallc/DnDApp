@@ -49,6 +49,10 @@ class NodeEditorViewModel(
         _currentGraphId.value = null
     }
 
+    fun setGraph(graph: NodeGraph) {
+        _graph.value = graph
+    }
+
     fun loadGraph(id: String) {
         viewModelScope.launch {
             repository.getGraph(id)?.let {
@@ -145,6 +149,32 @@ class NodeEditorViewModel(
                 if (conn.fromNodeId == nodeId) {
                     newOutputs.any { it.id == conn.fromPortId }
                 } else true
+            }
+        )
+    }
+
+    fun updateScriptCode(nodeId: String, code: String) {
+        val g = _graph.value
+        val node = g.nodes.find { it.id == nodeId } ?: return
+        if (node.type != NodeType.SCRIPT) return
+        val (newInputs, newOutputs) = try {
+            NodeFactory.portsForCode(code)
+        } catch (_: Exception) {
+            node.inputs to node.outputs
+        }
+        _graph.value = g.copy(
+            nodes = g.nodes.map {
+                if (it.id == nodeId) it.copy(
+                    params = it.params + ("code" to code),
+                    inputs = newInputs,
+                    outputs = newOutputs
+                ) else it
+            },
+            connections = g.connections.filter { conn ->
+                val validInputs = newInputs.any { it.id == conn.toPortId }
+                val validOutputs = newOutputs.any { it.id == conn.fromPortId }
+                (conn.toNodeId != nodeId || validInputs) &&
+                        (conn.fromNodeId != nodeId || validOutputs)
             }
         )
     }

@@ -23,5 +23,6 @@ enum class NodeType(val displayName: String, val color: Long) {
     CONCAT("Конкатенация", 0xFF5C6BC0),
     TABLE_LOOKUP("Поиск по таблице", 0xFFAB47BC),
     ABILITY_CHECK("Проверка характеристики", 0xFF43A047),
-    BUTTON("Кнопка", 0xFFE91E63)
+    BUTTON("Кнопка", 0xFFE91E63),
+    SCRIPT("Скрипт", 0xFF00E5FF)
 }

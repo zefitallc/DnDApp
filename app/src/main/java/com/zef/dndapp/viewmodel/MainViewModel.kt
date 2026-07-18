@@ -11,6 +11,7 @@ import com.zef.dndapp.data.repository.SessionRepositoryImpl
 import com.zef.dndapp.domain.interpreter.DebugCommand
 import com.zef.dndapp.domain.interpreter.ExecutionLog
 import com.zef.dndapp.domain.interpreter.NodeExecutionContext
+import com.zef.dndapp.domain.dndscript.interpreter.PlayerInfo
 import com.zef.dndapp.domain.interpreter.NodeGraphExecutor
 import com.zef.dndapp.service.MechanicsService
 import kotlinx.coroutines.Job
@@ -538,6 +539,19 @@ class MainViewModel(
             },
             onLog = { log ->
                 _executionLog.value = _executionLog.value + log
+            },
+            allPlayers = _sessionState.value.characterData.mapValues { (pid, data) ->
+                PlayerInfo(
+                    id = pid,
+                    name = _sessionState.value.players.find { it.id == pid }?.name ?: pid.take(8),
+                    characterData = data
+                )
+            },
+            onFieldWriteToPlayer = { pid, field, value ->
+                val data = _sessionState.value.characterData[pid]
+                if (data != null) {
+                    updateCharacterField(pid, data.definitionId, field, value)
+                }
             }
         )
     }

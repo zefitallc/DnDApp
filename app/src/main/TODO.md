@@ -19,7 +19,7 @@ com.zef.dndapp/
 │   │   │   └── VariableDef.kt        — Переменная внутри определения
 │   │   └── node/
 │   │       ├── Node.kt               — Узел графа
-│   │       ├── NodeType.kt           — 23 типа узлов
+│   │       ├── NodeType.kt           — 24 типа узлов (+ SCRIPT)
 │   │       ├── NodePort.kt           — Порт узла
 │   │       ├── NodeConnection.kt     — Связь между портами
 │   │       ├── NodeGraph.kt          — Граф = nodes + connections
@@ -27,11 +27,28 @@ com.zef.dndapp/
 │   │       ├── PortDirection.kt      — INPUT, OUTPUT
 │   │       └── factory/
 │   │           └── NodeFactory.kt    — Создание узлов с портами/параметрами
+│   ├── dndscript/
+│   │   ├── lexer/
+│   │   │   ├── Token.kt              — 32 типа токенов (Python-style INDENT/DEDENT)
+│   │   │   └── Lexer.kt              — Токенизация с отступами
+│   │   ├── parser/
+│   │   │   ├── AST.kt                — 11 statement, 16 expression типов
+│   │   │   └── Parser.kt             — Рекурсивный спуск (412 строк)
+│   │   ├── interpreter/
+│   │   │   ├── Value.kt              — Runtime-значения (Number/String/Bool/List/Dict/Null)
+│   │   │   ├── Environment.kt        — Scope chain
+│   │   │   ├── DnDScriptContext.kt   — Bridge к игре (sheet, sheet_of, send)
+│   │   │   ├── InterpreterException.kt
+│   │   │   └── Interpreter.kt        — AST → выполнение (231 строка)
+│   │   ├── compiler/
+│   │   │   └── ScriptNodeCompiler.kt — @node/@on → ScriptDefinition
+│   │   └── models/
+│   │       └── ScriptDefinition.kt   — Разобранный скрипт
 │   ├── interpreter/
-│   │   ├── NodeExecutionContext.kt   — Контекст выполнения (+ debugMode, onBeforeNodeExecution, targetPlayerId)
+│   │   ├── NodeExecutionContext.kt   — Контекст выполнения (+ debugMode, onBeforeNodeExecution, targetPlayerId, allPlayers)
 │   │   ├── DebugCommand.kt           — STEP / CONTINUE / STOP
 │   │   ├── ExecutionLog.kt           — Лог выполнения ноды
-│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (23 типа нод, per-node characterId)
+│   │   └── NodeGraphExecutor.kt      — Исполнитель графа (24 типа нод, per-node characterId, execScript)
 │   └── repository/
 │       ├── ValueRepository.kt        — Интерфейс для определений значений
 │       ├── NodeRepository.kt         — Интерфейс для графов
@@ -62,12 +79,13 @@ com.zef.dndapp/
 │           ├── PlayerScreen.kt
 │           ├── PlayerCharacterListScreen.kt
 │           └── editor/
-│               ├── NodeEditorScreen.kt              — Визуальный редактор графа + LogPanel + debug
+│               ├── NodeEditorScreen.kt              — Визуальный редактор графа + LogPanel + debug + SCRIPT context menu
 │               ├── ValueListScreen.kt                — Список определений
 │               ├── ValueEditorScreen.kt              — Редактор определения
 │               ├── SheetViewerScreen.kt              — Просмотр/редактирование листа
 │               ├── VariableEditDialog.kt             — Диалог редактирования переменной
-│               └── CharacterCanvasScreen.kt          — Obsidian-подобный canvas листа
+│               ├── CharacterCanvasScreen.kt          — Obsidian-подобный canvas листа
+│               └── DnDScriptEditorScreen.kt           — DnDScript IDE (редактор, консоль, запуск)
 └── network/
     ├── ConnectionMode.kt                — LAN / NEARBY
     ├── server/
@@ -151,6 +169,7 @@ com.zef.dndapp/
 | TABLE_LOOKUP | Поиск ключа в JSON-таблице |
 | ABILITY_CHECK | Проверка характеристики: d20 + модификатор vs DC, ветки "успех"/"провал" |
 | BUTTON | Кнопка в листе персонажа: условие (BOOL-вход) → EXEC-выход при нажатии |
+| SCRIPT | DnDScript-код: выполняется через интерпретатор, порты из @node/@on |
  
 #### 1.3 Интеграция (`MainViewModel.kt`)
 - `currentGraph` — хранит текущий граф
@@ -336,38 +355,74 @@ com.zef.dndapp/
 - Пермишены: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` (Android 12+), `ACCESS_FINE_LOCATION` (Android 11-)
 - Зависимость: `com.google.android.gms:play-services-nearby:19.3.0`
 
+### 13. DnDScript — встраиваемый язык игровых механик
+
+#### 13.1 Язык (Lexer + Parser + AST)
+- **Token.kt** — 32 типа токенов, Python-style INDENT/DEDENT
+- **Lexer.kt** — токенизация с учётом отступов, обработка строк, чисел, дайсов, комментариев
+- **AST.kt** — 11 statement (Assign, If, For, While, FuncDef, NodeDef, EventDef, Return, TableDef, AssignOp, Expression) и 16 expression (Binary, Unary, Number, String, Bool, Null, Ident, Dice, Call, MethodCall, Sheet, SheetOf, Interpolation, Range, List, Dict)
+- **Parser.kt** — рекурсивный спуск (412 строк), поддержка всех конструкций
+
+#### 13.2 Интерпретатор
+- **Value.kt** — система runtime-значений: Number, String, Bool, List, Dict, Null + UserFunc, NativeFunc, NativeGameObj
+- **Environment.kt** — цепочка областей видимости (scope chain)
+- **DnDScriptContext.kt** — bridge к игре: sheet(), sheet_of(), send(), output(), game object
+- **Builtins.kt** — 22 встроенные функции (dice, modifier, advantage, random, lookup, split/join и т.д.)
+- **Interpreter.kt** — eval всех AST-узлов (231 строка)
+
+#### 13.3 Интеграция с графами
+- `NodeType.SCRIPT` — новый 24-й тип узла
+- `NodeFactory.portsForCode()` — динамическая генерация портов из @node/@on
+- `ScriptNodeCompiler.kt` — компиляция исходного кода в ScriptDefinition
+- `NodeGraphExecutor.execScript()` — выполнение DnDScript в контексте ноды
+- `NodeExecutionContext.allPlayers` — передача всех игроков в скрипт
+- `MainViewModel.createContext()` — передача `onFieldWriteToPlayer` для sheet_of()
+
+#### 13.4 UI
+- Контекстное меню SCRIPT-ноды: многострочный редактор кода (monospace)
+- Динамическое обновление портов при вводе кода (с try-catch от ошибок парсинга)
+- Выбор персонажа (characterId) в контекстном меню SCRIPT-ноды
+- **DnDScriptEditorScreen.kt** — отдельный IDE-экран:
+  - Monospace-редактор с placeholder
+  - ▶ Выполнить — запуск кода, вывод в консоль (токены, AST, результат)
+  - 💾 Сохранить — создание SCRIPT-ноды в графе
+  - ❓ Справка — структурированная документация с секциями и блоками кода
+  - Консоль (40% экрана) с автоскроллом
+- **DnDS.md** — полная спецификация языка (437 строк)
+
+#### 13.5 Где лежат файлы DnDScript
+
+| Файл | Путь |
+|------|------|
+| Спецификация | `DnDs.md` |
+| Лексер | `domain/dndscript/lexer/Token.kt`, `Lexer.kt` |
+| Парсер | `domain/dndscript/parser/AST.kt`, `Parser.kt` |
+| Интерпретатор | `domain/dndscript/interpreter/*.kt` |
+| Компилятор | `domain/dndscript/compiler/ScriptNodeCompiler.kt` |
+| Модели | `domain/dndscript/models/ScriptDefinition.kt` |
+| IDE | `ui/theme/screens/editor/DnDScriptEditorScreen.kt` |
+
+### 14. Canvas — закрепление виджетов + покраска
+
+#### 14.1 Закрепление виджетов через контекстное меню
+- Pin-режим: закреплённый виджет не перетаскивается при панорамировании экрана
+- Контекстное меню по долгому тапу
+
+#### 14.2 Покраска виджета (9 цветов)
+- В контекстном меню вкладка с выбором из 9 цветов
+- Цвет текста автоматически инвертируется (жёлтый ↔ фиолетовый, чёрный ↔ белый и т.д.)
+
 ---
 
 ## ❌ ЧТО ОСТАЛОСЬ (по приоритетам)
 
-### 🔴 Приоритет 1: Закрепление виджетов + покраска
-
-#### [ ] Закрепление виджетов через контекстное меню
-- При закреплении виджет не перетаскивается при перемещении экрана
-- Контекстное меню вызывается долгим тапом
-
-#### [ ] Покраска виджета (9 цветов)
-- В контекстном меню вкладка покраски
-- 9 цветов на выбор
-- Цвет текста автоматически инвертируется (жёлтый ↔ фиолетовый, чёрный ↔ белый и т.д.)
-
-### 🟠 Приоритет 2: Свой язык программирования (ЯП)
-
-#### [ ] Разработка собственного ЯП (синтаксис ~ Python)
-- Простота и синтаксис как у Python
-- Работает как отдельно от нод, так и совместно с ними
-- Мастер выбирает режим: ноды + ЯП | только ноды | только ЯП
-
-#### [ ] Создание нод через свой ЯП
-- Возможность описывать и создавать ноды средствами нового языка
-
-### 🟡 Приоритет 3: Master — управление игрой
+### 🔴 Приоритет 1: Master — управление игрой
 
 #### [ ] Просмотр листов игроков мастером
 - **Экран**: модальное окно в MasterScreen
 - **Отображать**: список игроков → выбрать → CharacterCanvasScreen (read-only или editable)
 
-### 🟢 Приоритет 4: Локации
+### 🟠 Приоритет 2: Локации
 
 #### [ ] Система локаций
 - **Модель**: `Location.kt` (id, name, backgroundImage?, mechanics[], npcs[], players[], items[])
@@ -376,7 +431,7 @@ com.zef.dndapp/
 - **Привязка**: к локации можно привязать механики (NodeGraph), NPC, персонажей, предметы
 - **Карта**: отображение под листом персонажа в PlayerMode (затемнённая)
 
-### 🔵 Приоритет 5: NPC, предметы, инвентарь
+### 🟢 Приоритет 3: NPC, предметы, инвентарь
 
 #### [ ] Шаблоны NPC
 - **Модель**: NpcTemplate (id, name, stats[], skills[], ...)
@@ -391,7 +446,7 @@ com.zef.dndapp/
 - **Кнопка**: "Инвентарь" в нижней панели PlayerMode
 - **Функция**: список предметов, экипировка, использование
 
-### 🟣 Приоритет 6: Окна игрока
+### 🔵 Приоритет 4: Окна игрока
 
 #### [ ] Нижняя панель навигации (PlayerMode)
 - **Компонент**: BottomNavigationBar с кнопками:
@@ -407,7 +462,7 @@ com.zef.dndapp/
 - **Экран**: `WeaponsScreen.kt`
 - **Функция**: список оружия, кнопка атаки (бросок дайса + модификатор)
 
-### ⚪ Приоритет 7: Улучшения
+### 🟣 Приоритет 5: Улучшения
 
 #### [ ] Режим броска дайса RealLife
 - В `приложение.md`: "можно будет выбирать между виртуальным и RealLife"
@@ -471,9 +526,15 @@ Run → MainViewModel.executeGraphFromStart(graph)
 | Исполнитель графа      | `domain/interpreter/NodeGraphExecutor.kt` |
 | Контекст выполнения    | `domain/interpreter/NodeExecutionContext.kt` |
 | ViewModel редактора    | `viewmodel/NodeEditorViewModel.kt` |
+| DnDScript IDE          | `ui/theme/screens/editor/DnDScriptEditorScreen.kt` |
+| DnDScript лексер       | `domain/dndscript/lexer/Lexer.kt` |
+| DnDScript парсер       | `domain/dndscript/parser/Parser.kt` |
+| DnDScript интерпретатор| `domain/dndscript/interpreter/Interpreter.kt` |
+| DnDScript компилятор   | `domain/dndscript/compiler/ScriptNodeCompiler.kt` |
+| Спецификация DnDScript | `DnDs.md` |
 | Main ViewModel         | `viewmodel/MainViewModel.kt` |
 | Foreground Service     | `service/MechanicsService.kt` |
-| Опрещзделения значений | `domain/model/sheet/ValueDefinition.kt` |
+| Определения значений | `domain/model/sheet/ValueDefinition.kt` |
 | Редактор значений      | `ui/theme/screens/editor/ValueEditorScreen.kt` |
 | Просмотр листа         | `ui/theme/screens/editor/SheetViewerScreen.kt` |
 | Canvas листа           | `ui/theme/screens/editor/CharacterCanvasScreen.kt` |
@@ -496,4 +557,3 @@ Run → MainViewModel.executeGraphFromStart(graph)
 cd C:\Users\bogov\AndroidStudioProjects\DnDApp
 .\gradlew.bat assembleDebug
 ```
-с

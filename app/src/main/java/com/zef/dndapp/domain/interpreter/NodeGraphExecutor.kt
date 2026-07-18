@@ -73,6 +73,7 @@ class NodeGraphExecutor {
             NodeType.TABLE_LOOKUP -> execTableLookup(context, node)
             NodeType.ABILITY_CHECK -> execAbilityCheck(context, node)
             NodeType.BUTTON -> execButton(context, node)
+            NodeType.SCRIPT -> execScript(context, node)
         }
     }
 
@@ -481,6 +482,52 @@ class NodeGraphExecutor {
         log(context, node, "Кнопка: ${node.params["label"] ?: "Действие"}")
         val execPort = node.outputs.find { it.portType == PortType.EXEC } ?: return
         followExecOutput(context, node.id, execPort.id)
+    }
+
+    private suspend fun execScript(context: NodeExecutionContext, node: Node) {
+        val code = node.params["code"] ?: return
+        if (code.isBlank()) return
+
+        try {
+            val lexer = com.zef.dndapp.domain.dndscript.lexer.Lexer(code)
+            val tokens = lexer.tokenize()
+            val parser = com.zef.dndapp.domain.dndscript.parser.Parser(tokens)
+            val program = parser.parse()
+
+            val selfId = context.targetPlayerId ?: "master"
+            val allPlayers = context.allPlayers
+
+            val dndsContext = com.zef.dndapp.domain.dndscript.interpreter.DnDScriptContext(
+                selfId = selfId,
+                allPlayers = allPlayers,
+                onLog = { context.onLog(ExecutionLog(node.id, node.label, it)) },
+                onFieldRead = { pid, field ->
+                    if (pid == selfId || pid == "master") context.onFieldRead(field)
+                    else allPlayers[pid]?.characterData?.fieldValues?.get(field)
+                },
+                onFieldWrite = { pid, field, value ->
+                    if (pid == selfId || pid == "master") context.onFieldWrite(field, value)
+                    else context.onFieldWriteToPlayer(pid, field, value)
+                },
+                onSend = { pid, msg ->
+                    context.onLog(ExecutionLog(node.id, node.label, "-> $pid: $msg"))
+                }
+            )
+
+            val interpreter = com.zef.dndapp.domain.dndscript.interpreter.Interpreter(dndsContext)
+            interpreter.interpret(program)
+
+            val mainNodeName = "далее"
+            val mainPortId = node.outputs.find { it.label == mainNodeName }?.id
+            if (mainPortId != null) {
+                followExecOutput(context, node.id, mainPortId)
+            } else {
+                val firstExit = node.outputs.find { it.portType == PortType.EXEC }
+                if (firstExit != null) followExecOutput(context, node.id, firstExit.id)
+            }
+        } catch (e: Exception) {
+            context.onLog(ExecutionLog(node.id, node.label, "Script error: ${e.message}"))
+        }
     }
 
     suspend fun executeFromNode(context: NodeExecutionContext, nodeId: String) {

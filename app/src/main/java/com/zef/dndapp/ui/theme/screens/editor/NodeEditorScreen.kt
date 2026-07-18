@@ -67,7 +67,8 @@ fun NodeEditorScreen(
     onDebugStep: () -> Unit = {},
     onDebugContinue: () -> Unit = {},
     onDebugStop: () -> Unit = {},
-    onDebugGraph: (NodeGraph) -> Unit = {}
+    onDebugGraph: (NodeGraph) -> Unit = {},
+    onOpenDnDScriptEditor: () -> Unit = {}
 ) {
     val graph by viewModel.graph.collectAsState()
     val selectedNodeId by viewModel.selectedNodeId.collectAsState()
@@ -135,8 +136,10 @@ fun NodeEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(if (isDebugging) Color(0xFF1B3A1B) else Color(0xFF252540))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxWidth()
+                    .background(if (isDebugging) Color(0xFF1B3A1B) else Color(0xFF252540))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isDebugging) {
@@ -149,34 +152,35 @@ fun NodeEditorScreen(
                     )
                     FilledTonalButton(
                         onClick = onDebugStep,
-                        modifier = Modifier.height(30.dp),
+                        modifier = Modifier.height(26.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF43A047)),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("▶ Шаг", fontSize = 12.sp)
+                        Text("▶ Шаг", fontSize = 11.sp)
                     }
                     FilledTonalButton(
                         onClick = onDebugContinue,
-                        modifier = Modifier.height(30.dp),
+                        modifier = Modifier.height(26.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF2E7D32)),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Text("▶▶ Продолжить", fontSize = 11.sp)
                     }
                     FilledTonalButton(
                         onClick = onDebugStop,
-                        modifier = Modifier.height(30.dp),
+                        modifier = Modifier.height(26.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFC62828)),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("■ Стоп", fontSize = 12.sp)
+                        Text("■ Стоп", fontSize = 11.sp)
                     }
                 } else {
                     EditorMode.entries.forEach { mode ->
                         FilterChip(
                             selected = editorMode == mode,
                             onClick = { editorMode = mode },
-                            label = { Text(mode.label, fontSize = 12.sp) },
+                            label = { Text(mode.label, fontSize = 11.sp) },
+                            modifier = Modifier.height(26.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = when (mode) {
                                     EditorMode.PAN -> Color(0xFF4A90D9)
@@ -188,12 +192,21 @@ fun NodeEditorScreen(
                         )
                     }
 
+                    FilledTonalButton(
+                        onClick = onOpenDnDScriptEditor,
+                        modifier = Modifier.height(26.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("DnDScript IDE", fontSize = 11.sp)
+                    }
+
                     Spacer(Modifier.weight(1f))
 
                     FilterChip(
                         selected = false,
                         onClick = { onDebugGraph(graph) },
-                        label = { Text("🐞 Debug", fontSize = 12.sp) },
+                        label = { Text("🐞 Debug", fontSize = 11.sp) },
+                        modifier = Modifier.height(26.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = Color(0xFF1B5E20)
                         )
@@ -1214,6 +1227,66 @@ fun NodeEditorScreen(
                                 HorizontalDivider()
                             }
 
+                            if (node.type == NodeType.SCRIPT) {
+                                Text(
+                                    "Редактор DnDScript:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = node.params["code"] ?: "",
+                                        onValueChange = { viewModel.updateScriptCode(nodeId, it) },
+                                        label = { Text("Код на DnDScript") },
+                                        minLines = 6,
+                                        maxLines = 20,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            fontSize = 11.sp
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "Порты обновятся автоматически. Синтаксис: см. DnDs.md",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    )
+                                }
+                                HorizontalDivider()
+
+                                Text(
+                                    "Персонаж:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val currentCharId = node.params["characterId"] ?: "all"
+                                val options = buildList {
+                                    add("all" to "Все")
+                                    addAll(characters.map { it.first to it.second })
+                                }
+                                options.forEach { (id, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                label,
+                                                fontWeight = if (currentCharId == id) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (currentCharId == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.updateNodeParam(nodeId, "characterId", id)
+                                            contextMenuNodeId = null
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+
                             if (node.type == NodeType.ABILITY_CHECK) {
                                 Text(
                                     "Характеристика:",
@@ -1348,6 +1421,7 @@ private fun nodeHelpTitle(type: NodeType): String = when (type) {
     NodeType.TABLE_LOOKUP -> "Поиск по таблице — как работает"
     NodeType.ABILITY_CHECK -> "Проверка характеристики — как работает"
     NodeType.BUTTON -> "Кнопка — как работает"
+    NodeType.SCRIPT -> "Скрипт — как работает"
 }
 
 private fun nodeHelpBody(type: NodeType): String = when (type) {
@@ -1961,8 +2035,30 @@ private fun nodeHelpBody(type: NodeType): String = when (type) {
 
         Пример 3 — покупка, если хватает денег:
         COMPARE(gold >= 50) → условие → BUTTON(«Купить меч»)
-        нажата → SHEET_FIELD(«gold») запись = gold - 50
+        нажата         → SHEET_FIELD(«gold») запись = gold - 50
         → SHEET_FIELD(«inventory») запись = «меч»
+    """.trimIndent()
+
+    NodeType.SCRIPT -> """
+        Выполняет Python-подобный код на DnDScript.
+
+        Входы:
+        • вход (exec) — запуск скрипта
+        • дополнительные входы — параметры @node-функций (создаются автоматически)
+
+        Выходы:
+        • exec-порты, определённые вызовами в коде @node-функции
+
+        Пример:
+        @node("Проверка")
+        func check(dc: number):
+            roll = 1d20 + modifier(sheet("DEX"))
+            if roll >= dc:
+                success()
+            else:
+                fail()
+
+        Синтаксис: см. DnDs.md
     """.trimIndent()
 }
 

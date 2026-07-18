@@ -164,7 +164,18 @@ fun NavGraph() {
                 onDebugGraph = { g ->
                     mainViewModel.setCurrentGraph(g)
                     mainViewModel.debugGraphFromStart(g)
+                },
+                onOpenDnDScriptEditor = {
+                    navController.navigate(Routes.DNDSCRIPT_EDITOR)
                 }
+            )
+        }
+
+        composable(Routes.DNDSCRIPT_EDITOR) {
+            DnDScriptEditorScreen(
+                mainViewModel = mainViewModel,
+                nodeEditorViewModel = nodeEditorViewModel,
+                onBack = { navController.popBackStack() }
             )
         }
 

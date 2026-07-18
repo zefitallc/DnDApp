@@ -1,5 +1,6 @@
 package com.zef.dndapp.domain.interpreter
 
+import com.zef.dndapp.domain.dndscript.interpreter.PlayerInfo
 import com.zef.dndapp.domain.model.node.NodeGraph
 
 data class ExecutionLog(
@@ -21,7 +22,9 @@ class NodeExecutionContext(
     val onLog: (ExecutionLog) -> Unit = {},
     val onNodeExecuted: (nodeId: String) -> Unit = {},
     var onBeforeNodeExecution: (suspend (nodeId: String) -> DebugCommand)? = null,
-    val targetPlayerId: String? = null
+    val targetPlayerId: String? = null,
+    val allPlayers: Map<String, PlayerInfo> = emptyMap(),
+    val onFieldWriteToPlayer: (playerId: String, fieldId: String, value: String) -> Unit = { _, _, _ -> }
 ) {
     internal val variables = mutableMapOf<String, String>()
     internal val evaluatedOutputs = mutableMapOf<Pair<String, String>, Any?>()

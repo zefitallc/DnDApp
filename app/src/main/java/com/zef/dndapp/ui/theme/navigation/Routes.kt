@@ -16,6 +16,7 @@ object Routes {
     fun valueEditor(defId: String) = "value_editor/$defId"
 
     const val NODE_EDITOR = "node_editor"
+    const val DNDSCRIPT_EDITOR = "dndscript_editor"
 
     const val SHEET_VIEWER = "sheet_viewer/{defId}/{playerId}"
 

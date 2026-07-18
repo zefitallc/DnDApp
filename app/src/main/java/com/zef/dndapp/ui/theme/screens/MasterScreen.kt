@@ -45,7 +45,6 @@ fun MasterScreen(
     val server = remember { GameServer() }
     val discoveryServer = remember { DiscoveryServer() }
     val nearbyServer = remember { NearbyServerHelper(context) }
-    var lastMessage by remember { mutableStateOf("Нет сообщений") }
     var players by remember { mutableStateOf<List<String>>(emptyList()) }
     val sessionState by mainViewModel.sessionState.collectAsState()
     val savedSessions by mainViewModel.savedSessions.collectAsState()
@@ -59,6 +58,7 @@ fun MasterScreen(
     var graphDropdownExpanded by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLoadDialog by remember { mutableStateOf(false) }
+    var showPlayerSheetsDialog by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
 
     fun broadcastMessage(msg: GameMessage) {
@@ -69,7 +69,6 @@ fun MasterScreen(
     }
 
     fun handleMessage(message: GameMessage) {
-        lastMessage = "${message.sender}: ${message.content}"
         when (message.type) {
             "PLAYER_JOIN" -> {
                 if (!players.contains(message.sender)) {
@@ -100,7 +99,7 @@ fun MasterScreen(
             ConnectionMode.LAN -> {
                 server.startServer(
                     onClientConnected = { status = "Игрок подключился!" },
-                    onClientDisconnected = { lastMessage = "Игрок отключился" },
+                    onClientDisconnected = { },
                     onMessageReceived = { handleMessage(it) }
                 )
                 discoveryServer.startBroadcast()
@@ -108,7 +107,7 @@ fun MasterScreen(
             }
             ConnectionMode.NEARBY -> {
                 nearbyServer.onClientConnected = { status = "Игрок подключился!" }
-                nearbyServer.onClientDisconnected = { lastMessage = "Игрок отключился" }
+                nearbyServer.onClientDisconnected = { }
                 nearbyServer.onMessageReceived = { handleMessage(it) }
                 nearbyServer.start()
                 status = "Ожидание подключений (Nearby)..."
@@ -220,6 +219,58 @@ fun MasterScreen(
         )
     }
 
+    if (showPlayerSheetsDialog) {
+        AlertDialog(
+            onDismissRequest = { showPlayerSheetsDialog = false },
+            title = { Text("Листы игроков") },
+            text = {
+                if (players.isEmpty()) {
+                    Text("Нет подключённых игроков")
+                } else {
+                    Column {
+                        players.forEach { pid ->
+                            val playerName = sessionState.players.find { it.id == pid }?.name ?: pid.take(8)
+                            val hasSheet = sessionState.characterData.containsKey(pid)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = hasSheet) {
+                                        if (hasSheet) {
+                                            onViewPlayerSheet(pid)
+                                            showPlayerSheetsDialog = false
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(playerName, style = MaterialTheme.typography.bodyLarge)
+                                    if (!hasSheet) {
+                                        Text(
+                                            "Нет данных персонажа",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (hasSheet) {
+                                    Text("→", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            if (pid != players.last()) {
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlayerSheetsDialog = false }) { Text("Закрыть") }
+            }
+        )
+    }
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -249,11 +300,9 @@ fun MasterScreen(
                     )
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(status)
             Spacer(modifier = Modifier.height(16.dp))
-            Text(lastMessage)
-            Spacer(modifier = Modifier.height(24.dp))
             Text("Подключённые игроки")
             Spacer(modifier = Modifier.height(8.dp))
             if (players.isEmpty()) {
@@ -276,61 +325,78 @@ fun MasterScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text("Активная механика", style = MaterialTheme.typography.titleSmall)
             Spacer(modifier = Modifier.height(8.dp))
-            Box {
-                val currentGraph = savedGraphs.find { it.id == sessionState.activeGraphId }
-                OutlinedButton(onClick = { graphDropdownExpanded = true }, colors = darkBtnColors, shape = darkBtnShape) {
-                    Text(currentGraph?.name ?: "Выберите граф")
-                }
-                DropdownMenu(
-                    expanded = graphDropdownExpanded,
-                    onDismissRequest = { graphDropdownExpanded = false }
-                ) {
-                    savedGraphs.forEach { graph ->
-                        DropdownMenuItem(
-                            text = { Text(graph.name) },
-                            onClick = {
-                                mainViewModel.setActiveGraph(graph.id)
-                                graphDropdownExpanded = false
-                            }
-                        )
-                    }
-                }
+            if (players.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { showPlayerSheetsDialog = true },
+                    colors = darkBtnColors,
+                    shape = darkBtnShape
+                ) { Text("Просмотр листов") }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            if (sessionState.isGameRunning) {
-                Text("Игра запущена", color = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(onClick = { mainViewModel.stopGame() }, colors = darkBtnColors, shape = darkBtnShape) {
-                    Text("Остановить игру")
+            HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val currentGraph = savedGraphs.find { it.id == sessionState.activeGraphId }
+                Box {
+                    OutlinedButton(
+                        onClick = { graphDropdownExpanded = true },
+                        colors = darkBtnColors,
+                        shape = darkBtnShape,
+                        modifier = Modifier.width(180.dp)
+                    ) {
+                        Text(currentGraph?.name ?: "Выберите граф", maxLines = 1)
+                    }
+                    DropdownMenu(
+                        expanded = graphDropdownExpanded,
+                        onDismissRequest = { graphDropdownExpanded = false }
+                    ) {
+                        savedGraphs.forEach { graph ->
+                            DropdownMenuItem(
+                                text = { Text(graph.name) },
+                                onClick = {
+                                    mainViewModel.setActiveGraph(graph.id)
+                                    graphDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
                 }
-            } else {
-                Text("Игра остановлена")
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { mainViewModel.startGame() },
-                    enabled = sessionState.activeGraphId != null,
-                    colors = darkBtnColors,
-                    shape = darkBtnShape
-                ) {
-                    Text("Запустить игру")
+                if (sessionState.isGameRunning) {
+                    OutlinedButton(
+                        onClick = { mainViewModel.stopGame() },
+                        colors = darkBtnColors,
+                        shape = darkBtnShape
+                    ) { Text("⏹ Остановить") }
+                } else {
+                    OutlinedButton(
+                        onClick = { mainViewModel.startGame() },
+                        enabled = sessionState.activeGraphId != null,
+                        colors = darkBtnColors,
+                        shape = darkBtnShape
+                    ) { Text("▶ Запустить") }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { showSaveDialog = true }, colors = darkBtnColors, shape = darkBtnShape) { Text("Сохранить игру") }
                 OutlinedButton(onClick = { showLoadDialog = true }, colors = darkBtnColors, shape = darkBtnShape) { Text("Загрузить игру") }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            OutlinedButton(onClick = onOpenValuesEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Значения") }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenNodeEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Механики (ноды)") }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenValuesEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Значения") }
+                OutlinedButton(onClick = onOpenNodeEditor, colors = darkBtnColors, shape = darkBtnShape) { Text("Механики (ноды)") }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {

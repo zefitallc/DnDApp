@@ -179,7 +179,51 @@ object NodeFactory {
             ) to listOf(
                 NodePort(uuid(), "нажата", PortType.EXEC, PortDirection.OUTPUT)
             )
+
+            NodeType.SCRIPT -> listOf(
+                NodePort(uuid(), "вход", PortType.EXEC, PortDirection.INPUT)
+            ) to listOf(
+                NodePort(uuid(), "далее", PortType.EXEC, PortDirection.OUTPUT)
+            )
         }
+    }
+
+    fun portsForCode(code: String): Pair<List<NodePort>, List<NodePort>> {
+        val parsed = com.zef.dndapp.domain.dndscript.compiler.ScriptNodeCompiler.compile(code)
+        if (parsed.nodes.isEmpty()) {
+            return listOf(
+                NodePort(uuid(), "вход", PortType.EXEC, PortDirection.INPUT)
+            ) to listOf(
+                NodePort(uuid(), "далее", PortType.EXEC, PortDirection.OUTPUT)
+            )
+        }
+        val inputs = mutableListOf(
+            NodePort(uuid(), "вход", PortType.EXEC, PortDirection.INPUT)
+        )
+        val seen = mutableSetOf<String>()
+        for (nd in parsed.nodes) {
+            for (p in nd.params) {
+                if (p.name in seen) continue
+                seen.add(p.name)
+                val pt = when (p.type) {
+                    "number" -> PortType.NUMBER
+                    "string", "player" -> PortType.TEXT
+                    "bool" -> PortType.BOOL
+                    else -> PortType.ANY
+                }
+                inputs.add(NodePort(uuid(), p.name, pt, PortDirection.INPUT))
+            }
+        }
+        val outputs = mutableListOf<NodePort>()
+        for (nd in parsed.nodes) {
+            for (ep in nd.exitPorts) {
+                if (outputs.none { it.label == ep }) {
+                    outputs.add(NodePort(uuid(), ep, PortType.EXEC, PortDirection.OUTPUT))
+                }
+            }
+        }
+        if (outputs.isEmpty()) outputs.add(NodePort(uuid(), "далее", PortType.EXEC, PortDirection.OUTPUT))
+        return inputs to outputs
     }
 
     fun branchOutputs(count: Int, existingOutputs: List<NodePort> = emptyList()): List<NodePort> {
@@ -216,6 +260,7 @@ object NodeFactory {
             NodeType.TABLE_LOOKUP -> mapOf("table" to """{"0":"значение"}""")
             NodeType.ABILITY_CHECK -> mapOf("stat" to "str")
             NodeType.BUTTON -> mapOf("label" to "Действие")
+            NodeType.SCRIPT -> mapOf("code" to "")
             else -> emptyMap()
         }
     }
